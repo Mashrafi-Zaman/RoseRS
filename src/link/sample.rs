@@ -150,7 +150,7 @@ pub(super) fn initial(m: &Model) -> Vec<Event> {
                 Card { minutes: None, health: 0 },
             ]),
         ];
-        for t in MicTarget::TX {
+        for t in [MicTarget::Tx1, MicTarget::Tx2] {
             e.extend([
                 MicEvent::Tx { tx: t, connected: true, external: false, signal: 4 },
                 MicEvent::Mute(t, false),
