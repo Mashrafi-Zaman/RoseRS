@@ -40,7 +40,7 @@ fn main() -> eframe::Result<()> {
             _ => {}
         }
         if let Some(h) = value("--height").flatten().and_then(|h| h.parse().ok()) {
-            size = [900.0, h];
+            size = [value("--width").flatten().and_then(|w| w.parse().ok()).unwrap_or(900.0), h];
         }
         let page = match value("--page").flatten() {
             Some("sound") => app::Page::Sound,
@@ -50,7 +50,7 @@ fn main() -> eframe::Result<()> {
         };
         (value("--sample").flatten().and_then(model::by_id), page)
     };
-    size = [size[0].clamp(760.0, 1600.0), size[1].clamp(560.0, 2000.0)];
+    size = [size[0].clamp(760.0, 2600.0), size[1].clamp(560.0, 2000.0)];
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

@@ -29,6 +29,9 @@ pub enum Page {
     Settings,
 }
 
+/// Widest the pages get, in points.
+const MAX_WIDTH: f32 = 1060.0;
+
 /// A connection attempt or an open connection.
 pub struct Conn {
     link: Link,
@@ -695,8 +698,10 @@ impl eframe::App for RoseApp {
                     .id_salt(self.page as u8)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        // On wide windows the content stays readable in the middle.
+                        let side = ((ui.available_width() - 10.0 - MAX_WIDTH) / 2.0).max(0.0).floor();
                         egui::Frame::none()
-                            .inner_margin(egui::Margin { right: 10.0, ..Default::default() })
+                            .inner_margin(egui::Margin { left: side, right: side + 10.0, ..Default::default() })
                             .show(ui, |ui| {
                                 ui.add_enabled_ui(self.dialog.is_none(), |ui| {
                                     self.page_body(ui, &devices, &acts);
