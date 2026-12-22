@@ -11,7 +11,6 @@ pub enum MicTarget {
 }
 
 impl MicTarget {
-    pub const TX: [MicTarget; 2] = [MicTarget::Tx1, MicTarget::Tx2];
 
     pub fn label(self) -> &'static str {
         match self {

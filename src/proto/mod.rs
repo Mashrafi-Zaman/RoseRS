@@ -52,11 +52,6 @@ pub struct Cycle {
     pub trans: bool,
 }
 
-impl Cycle {
-    pub fn count(self) -> usize {
-        [self.anc, self.wind, self.normal, self.trans].into_iter().filter(|x| *x).count()
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {

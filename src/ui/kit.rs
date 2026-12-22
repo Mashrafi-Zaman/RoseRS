@@ -68,17 +68,6 @@ pub fn pair(
     ui.add_space(GAP - ui.spacing().item_spacing.y);
 }
 
-/// Card heading with an optional explanation.
-pub fn heading(ui: &mut Ui, title: &str, sub: &str) {
-    let p = palette();
-    ui.spacing_mut().item_spacing.y = 2.0;
-    ui.label(display_text(title, 14.5, p.on_surface));
-    if !sub.is_empty() {
-        ui.label(body_text(sub, 11.8, p.on_surface_variant));
-    }
-    ui.add_space(8.0);
-}
-
 /// Card heading with an icon.
 pub fn section(ui: &mut Ui, icon: Icon, title: &str, sub: &str) {
     section_beside(ui, icon, title, sub, 0.0);

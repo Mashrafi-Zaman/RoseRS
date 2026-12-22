@@ -75,7 +75,6 @@ pub enum Icon {
     Clock,
     Info,
     Power,
-    Card,
 }
 
 /// Paints an icon centred on `c` in a box of `s` points. `bg` fills cut-outs.
@@ -281,12 +280,6 @@ pub fn paint(p: &Painter, icon: Icon, c: Pos2, s: f32, col: Color32, bg: Color32
         Icon::Power => {
             arc(p, at(0.0, 0.04), s * 0.34, -PI * 0.3, PI * 1.3, st);
             p.line_segment([at(0.0, -0.42), at(0.0, -0.02)], st);
-        }
-        Icon::Card => {
-            p.rect_stroke(rect(-0.28, -0.4, 0.28, 0.4), Rounding::same(s * 0.08), st);
-            for x in [-0.12, 0.0, 0.12] {
-                p.line_segment([at(x, -0.26), at(x, -0.12)], st);
-            }
         }
     }
 }
