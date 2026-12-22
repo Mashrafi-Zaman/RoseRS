@@ -176,4 +176,9 @@ fn case_battery_explains_itself() {
     s.case_old = true;
     s.case_time = Some("1 Jan 2026, 10:05".into());
     assert!(tell(&s).starts_with("Last known level: 60%\nUpdated: 1 Jan 2026, 10:05"));
+    // Nothing to explain while the level is live.
+    s.case_old = false;
+    assert_eq!(tell(&s), "Level now: 60%\nUpdated: 1 Jan 2026, 10:05");
+    s.case = Some(crate::proto::Cell { percent: Some(60), charging: true });
+    assert_eq!(tell(&s), "Level now: 60%\nThe case is charging\nUpdated: 1 Jan 2026, 10:05");
 }

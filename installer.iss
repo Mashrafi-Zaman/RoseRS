@@ -1,7 +1,7 @@
 [Setup]
 AppId={{7C1B5E0A-93D4-4F0E-A6B1-2E8D5B7F4C31}
 AppName=RoseRS
-AppVersion=1.2.0
+AppVersion=1.2.1
 AppPublisher=RoseRS
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible

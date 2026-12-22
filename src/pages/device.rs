@@ -159,12 +159,15 @@ pub fn batteries(ui: &mut Ui, m: &Model, s: &State, acts: &Acts) {
 /// What is known about the charging case, and how to get a fresh level.
 fn case_text(s: &State) -> String {
     let level = s.case.and_then(|c| c.percent);
-    let known = match (level, s.case_old) {
-        (Some(p), true) => format!("Last known level: {p}%"),
-        (Some(p), false) => format!("Level now: {p}%"),
-        _ => "No level known yet".to_owned(),
-    };
     let time = s.case_time.as_ref().filter(|_| level.is_some()).map_or(String::new(), |t| format!("\nUpdated: {t}"));
+    let known = match level {
+        Some(p) if !s.case_old => {
+            let plug = if s.case.is_some_and(|c| c.charging) { "\nThe case is charging" } else { "" };
+            return format!("Level now: {p}%{plug}{time}");
+        }
+        Some(p) => format!("Last known level: {p}%"),
+        None => "No level known yet".to_owned(),
+    };
     format!(
         "{known}{time}\n\n\
          Put an earphone in the case. The level updates as soon as the earphones report it.\n\n\

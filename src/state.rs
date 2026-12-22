@@ -1,5 +1,7 @@
 //! What is known about the connected device.
 
+use std::time::{Duration, Instant};
+
 use crate::model::{Codec, Model};
 use crate::proto::*;
 
@@ -52,6 +54,8 @@ pub struct State {
     pub left: Option<Cell>,
     pub right: Option<Cell>,
     pub case: Option<Cell>,
+    /// Tells from the readings whether the case is being charged.
+    pub case_trend: CaseTrend,
     /// Earphones with a charging case (see `Event::Battery`).
     pub has_case: bool,
     /// The case level is from an earlier time.
@@ -105,6 +109,36 @@ pub fn key_value(list: &[(u8, u8, u8)], side: u8, key: u8) -> Option<u8> {
     list.iter().find(|x| x.0 == side && x.1 == key).map(|x| x.2)
 }
 
+/// The case reports its level but not that it is plugged in, so that is read from the
+/// level: while it feeds the earphones it can only rise when it has power itself.
+#[derive(Clone, Debug, Default)]
+pub struct CaseTrend {
+    /// Last reading, and the lowest one since the level last fell.
+    last: Option<(u8, u8)>,
+    rose: Option<Instant>,
+}
+
+impl CaseTrend {
+    /// Ignores a single step up, which may be rounding.
+    const RISE: u8 = 2;
+    /// Charging slows down near the top, so a pause this long is still normal.
+    const PAUSE: Duration = Duration::from_secs(300);
+
+    /// Takes a new reading. True when the case is charging.
+    fn reading(&mut self, percent: u8, now: Instant) -> bool {
+        let (last, low) = self.last.unwrap_or((percent, percent));
+        if percent < last {
+            *self = Self { last: Some((percent, percent)), rose: None };
+            return false;
+        }
+        if percent > last && percent - low >= Self::RISE {
+            self.rose = Some(now);
+        }
+        self.last = Some((percent, low));
+        self.rose.is_some_and(|t| now.duration_since(t) < Self::PAUSE)
+    }
+}
+
 impl State {
     /// Both earphones are connected and out of the case. Some settings need that.
     pub fn both_out(&self) -> bool {
@@ -132,7 +166,8 @@ impl State {
                 if !self.has_case {
                     self.case = real(case);
                 } else if let (true, Some(c)) = (inside, real(case)) {
-                    self.case = Some(c);
+                    let rising = c.percent.is_some_and(|p| self.case_trend.reading(p, Instant::now()));
+                    self.case = Some(Cell { charging: c.charging || rising, ..c });
                     self.case_old = false;
                 } else {
                     self.case_old = true;
@@ -318,6 +353,32 @@ impl State {
 mod tests {
     use super::*;
     use crate::model::by_id;
+
+    #[test]
+    fn rising_case_level_means_charging() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let mut c = CaseTrend::default();
+        assert!(!c.reading(50, at(0)));
+        assert!(!c.reading(51, at(30)), "one step may be rounding");
+        assert!(c.reading(52, at(60)));
+        assert!(c.reading(52, at(300)));
+        assert!(!c.reading(52, at(361)), "no rise for a while");
+        assert!(c.reading(53, at(400)));
+        assert!(!c.reading(52, at(410)), "falling");
+        assert!(!c.reading(53, at(420)));
+        assert!(c.reading(54, at(430)));
+
+        // Shown only while an earphone is in the case.
+        let mut s = State { has_case: true, ..State::default() };
+        let cell = |p, charging| Some(Cell { percent: Some(p), charging });
+        for p in [60, 63] {
+            s.apply(&Event::Battery { left: cell(80, true), right: None, case: cell(p, false) });
+        }
+        assert!(s.case.unwrap().charging && !s.case_old);
+        s.apply(&Event::Battery { left: cell(80, false), right: None, case: cell(63, false) });
+        assert!(s.case_old);
+    }
 
     #[test]
     fn keys_and_versions() {

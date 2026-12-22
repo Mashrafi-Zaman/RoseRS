@@ -7,6 +7,17 @@ same Material 3 look as SplendidRS. English only, with light, dark and system th
 RoseRS is an independent project. It is not made or supported by ROSESELSA or
 ROSE Technics.
 
+| | |
+| --- | --- |
+| ![Device page](docs/device.png) | ![Sound page with the measured curve](docs/sound.png) |
+| ![Connection popup](docs/popup.png) | ![Light theme](docs/device-light.png) |
+
+<details><summary>Controls page</summary>
+
+![Controls page](docs/controls.png)
+
+</details>
+
 ## Install
 
 Download `RoseRS-setup.exe` from the
@@ -17,7 +28,7 @@ first: a device talks to one app at a time.
 ## What it does
 
 - Finds ROSE devices nearby, keeps a list of the ones you added, and connects by itself
-- Battery with the last known case level, firmware version, nickname and connection popup
+- Battery with the last known case level and case charging, firmware version, nickname and connection popup
 - Noise control with levels, wind reduction, adaptive and extreme modes
 - Equalizer presets with their measured sound curve (Ceramics MK2), ten-band
   custom curves you can save, bass boost, gain, hearing protection, codec, spatial audio
@@ -49,3 +60,10 @@ Inno Setup 6 for the installer.
 | `src/link` | Bluetooth serial and LE connections, device discovery |
 | `src/pages`, `src/ui` | Screens and widgets |
 | `tests/data` | Reference bytes for every command |
+| `docs` | Screenshots (sample data) |
+
+## Licence
+
+The source code is under the [MIT licence](LICENSE). The Roboto fonts in
+`assets/fonts` are by Google, under the [Apache License 2.0](assets/fonts/LICENSE).
+ROSESELSA, ROSE Technics, ROSELINK and the model names belong to their owners.
