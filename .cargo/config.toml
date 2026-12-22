@@ -1,0 +1,3 @@
+# windows-gnu: use Rust's own CRT objects, so only a linker is needed.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-self-contained=yes"]

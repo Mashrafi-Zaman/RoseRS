@@ -1,0 +1,44 @@
+[package]
+name = "rose-rs"
+version = "1.0.0"
+edition = "2021"
+description = "Unofficial native controller for ROSESELSA / ROSE Technics earphones, headphones, speakers and microphones"
+
+[[bin]]
+name = "RoseRS"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.29.1", default-features = false, features = ["default_fonts", "glow"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+dirs = "6.0.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59.0", features = [
+    "Win32_Foundation",
+    "Win32_Devices_Bluetooth",
+    "Win32_Networking_WinSock",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows = { version = "0.58.0", features = [
+    "Devices_Bluetooth",
+    "Devices_Bluetooth_Advertisement",
+    "Devices_Bluetooth_GenericAttributeProfile",
+    "Foundation",
+    "Foundation_Collections",
+    "Storage_Streams",
+    "Win32_System_WinRT",
+] }
+
+# Linux is only used to run the interface in demo mode while developing.
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.29.1", default-features = false, features = ["default_fonts", "glow", "x11"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
