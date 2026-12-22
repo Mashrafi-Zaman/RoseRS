@@ -52,6 +52,10 @@ pub struct State {
     pub left: Option<Cell>,
     pub right: Option<Cell>,
     pub case: Option<Cell>,
+    /// Earphones with a charging case (see `Event::Battery`).
+    pub has_case: bool,
+    /// The case level is from an earlier time.
+    pub case_old: bool,
     pub firmware: Option<String>,
     pub dongle: Option<String>,
     pub noise: Option<NoiseMode>,
@@ -112,10 +116,20 @@ impl State {
     pub fn apply(&mut self, ev: &Event) {
         match ev.clone() {
             Event::Battery { left, right, case } => {
-                // Parts that go out of reach keep the last level of the case.
-                self.left = left;
-                self.right = right;
-                self.case = case;
+                // 0% means the part did not answer.
+                let real = |c: Option<Cell>| c.filter(|c| c.percent.is_some_and(|p| p > 0));
+                self.left = real(left);
+                self.right = real(right);
+                // The case can only be measured through an earphone charging in it.
+                let inside = [self.left, self.right].iter().flatten().any(|c| c.charging);
+                if !self.has_case {
+                    self.case = real(case);
+                } else if let (true, Some(c)) = (inside, real(case)) {
+                    self.case = Some(c);
+                    self.case_old = false;
+                } else {
+                    self.case_old = true;
+                }
             }
             Event::Firmware(v) => self.firmware = Some(v),
             Event::DongleFirmware(v) => self.dongle = Some(v),
@@ -309,6 +323,19 @@ mod tests {
         assert!(s.at_least(0) && !s.at_least(154));
         s.apply(&Event::Firmware("160".into()));
         assert!(s.at_least(154) && !s.at_least(161));
+    }
+
+    #[test]
+    fn case_level_needs_an_earphone_inside() {
+        let c = |p, charging| Some(Cell { percent: Some(p), charging });
+        let mut s = State { has_case: true, ..Default::default() };
+        // What a CERAMICS-MK2 reports while both earphones are worn.
+        s.apply(&Event::Battery { left: c(85, false), right: c(85, false), case: c(1, false) });
+        assert_eq!((s.left, s.case), (c(85, false), None));
+        s.apply(&Event::Battery { left: c(85, true), right: c(80, false), case: c(60, false) });
+        assert_eq!((s.case, s.case_old), (c(60, false), false));
+        s.apply(&Event::Battery { left: c(85, false), right: c(0, false), case: c(1, false) });
+        assert_eq!((s.right, s.case, s.case_old), (None, c(60, false), true));
     }
 
     #[test]

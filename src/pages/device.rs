@@ -116,7 +116,16 @@ fn status(ui: &mut Ui, c: &Conn) {
             );
         }
     });
-    ui.add_space(8.0);
+    if s.has_case && s.case_old {
+        let text = if s.case.is_some() {
+            "Last known case level. Put an earphone in the case to update it."
+        } else {
+            "Put an earphone in the case to see its level."
+        };
+        ui.vertical_centered(|ui| ui.label(body_text(text, 11.2, palette().on_surface_variant)));
+    } else {
+        ui.add_space(8.0);
+    }
     separator(ui);
     fact(ui, "Connection", c.via.map_or("–", Via::label));
     separator(ui);

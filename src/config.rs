@@ -41,6 +41,8 @@ pub struct Config {
     /// Model chosen by hand, per Bluetooth address.
     pub models: BTreeMap<String, String>,
     pub eq_presets: Vec<EqPreset>,
+    /// Last measured charging case level, per Bluetooth address.
+    pub cases: BTreeMap<String, u8>,
 }
 
 impl Default for Config {
@@ -52,6 +54,7 @@ impl Default for Config {
             last: None,
             models: BTreeMap::new(),
             eq_presets: Vec::new(),
+            cases: BTreeMap::new(),
         }
     }
 }

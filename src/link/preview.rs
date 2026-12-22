@@ -56,7 +56,7 @@ fn answer(cmd: &Cmd, model: &Model) -> Vec<Event> {
 
 pub(super) fn initial(m: &Model) -> Vec<Event> {
     let cell = |p: u8, slot: Slot| {
-        m.battery.contains(&slot).then_some(Cell { percent: Some(p), charging: false })
+        m.battery.contains(&slot).then_some(Cell { percent: Some(p), charging: slot == Slot::R })
     };
     let mut v = vec![Event::Firmware("600".into())];
     if !m.mic {

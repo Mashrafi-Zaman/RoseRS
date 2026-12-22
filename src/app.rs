@@ -11,7 +11,7 @@ use eframe::egui::{
 
 use crate::config::{Config, Saved};
 use crate::link::{mac_text, Found, Link, Msg, ScanHandle, Target, Via, Waker};
-use crate::model::{by_id, Kind, Model};
+use crate::model::{by_id, Kind, Model, Slot};
 use crate::pages;
 use crate::proto::{Ack, Cell, Cmd, Event, MicCmd, MicEvent};
 use crate::state::State;
@@ -163,13 +163,21 @@ impl RoseApp {
         };
         self.draft = Draft { preview: self.draft.preview, ..Draft::default() };
         self.eq_due = None;
+        let has_case = model.kind == Kind::Tws && model.battery.contains(&Slot::C);
+        let known = saved.bt_mac.and_then(|m| self.config.cases.get(&mac_text(m)));
+        let state = State {
+            has_case,
+            case: known.map(|p| Cell { percent: Some(*p), charging: false }),
+            case_old: known.is_some(),
+            ..State::default()
+        };
         self.conn = Some(Conn {
             link: Link::open(target, self.scan.clone(), self.wake.clone()),
             model,
             name: saved.name.clone(),
             saved,
             via: None,
-            state: State::default(),
+            state,
             preview,
             sent: Vec::new(),
             warned: false,
@@ -268,8 +276,16 @@ impl RoseApp {
                         _ => {}
                     }
                     c.state.apply(&ev);
-                    if matches!(ev, Event::Battery { .. }) && self.config.low_battery {
-                        warn_low(c, &mut self.toasts);
+                    if matches!(ev, Event::Battery { .. }) {
+                        if self.config.low_battery {
+                            warn_low(c, &mut self.toasts);
+                        }
+                        let case = c.state.case.and_then(|x| x.percent).filter(|_| !c.state.case_old);
+                        if let (true, Some(p), Some(m)) = (has_case(c), case, c.saved.bt_mac) {
+                            if self.config.cases.insert(mac_text(m), p) != Some(p) {
+                                self.config.save();
+                            }
+                        }
                     }
                 }
                 Msg::Closed(why) => closed = Some(why),
@@ -484,6 +500,10 @@ impl RoseApp {
             }
         }
     }
+}
+
+fn has_case(c: &Conn) -> bool {
+    c.state.has_case && !c.preview
 }
 
 fn warn_low(c: &mut Conn, toasts: &mut ToastManager) {
