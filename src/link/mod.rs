@@ -49,6 +49,8 @@ impl Via {
 pub enum Msg {
     Open(Via),
     Event(Event),
+    /// A step worth noting in the diagnostic log.
+    Note(#[allow(dead_code)] String),
     /// Sequence number of a frame that carries a change made by the user.
     Sent(u8),
     /// The link ended or could not be opened.
@@ -145,9 +147,12 @@ fn run(
     stop: &Arc<AtomicBool>,
 ) -> String {
     let lost = Arc::new(AtomicBool::new(false));
+    // The link only counts as open once the device has answered.
+    let heard = Arc::new(AtomicBool::new(false));
     // Reports are parsed on the transport's own thread.
     let on_data = || -> OnData {
         let (out, lost, cmd_tx) = (out.clone(), lost.clone(), cmd_tx.clone());
+        let heard = heard.clone();
         let mut wire = Wire::new(target.model);
         let mut last = Instant::now();
         Box::new(move |data| match data {
@@ -157,6 +162,7 @@ fn run(
                 }
                 last = Instant::now();
                 for ev in wire.feed(d) {
+                    heard.store(true, Ordering::Relaxed);
                     if ev == Event::TimeRequest {
                         let _ = cmd_tx.send(Cmd::SyncTime);
                     } else {
@@ -171,17 +177,65 @@ fn run(
         })
     };
 
-    let (mut pipe, via) = match open_pipe(&target, &scan, stop, &on_data) {
-        Ok(p) => p,
-        Err(e) => return e,
+    // Try each way of reaching the device until one gets an answer.
+    let mut error = String::new();
+    let mut routes = routes(&target, &scan, stop).into_iter();
+    let (mut pipe, mut wire, mut again) = loop {
+        let Some(route) = routes.next() else {
+            return if error.is_empty() { "The device could not be found nearby".into() } else { error };
+        };
+        if stop.load(Ordering::Relaxed) {
+            return String::new();
+        }
+        lost.store(false, Ordering::Relaxed);
+        let via = route.via();
+        let mut fail = |e: String| {
+            out.send(Msg::Note(format!("{}: {e}", via.label())));
+            // The first reason is the most telling one.
+            if error.is_empty() {
+                error = e;
+            }
+        };
+        let mut pipe = match open_route(&route, target.model.proto, on_data()) {
+            Ok(p) => p,
+            Err(e) => {
+                fail(e);
+                continue;
+            }
+        };
+        let mut wire = Wire::new(target.model);
+        // The device needs a moment after the channel opens before it answers.
+        std::thread::sleep(Duration::from_millis(120));
+        let mut asked = 0;
+        let start = Instant::now();
+        while !heard.load(Ordering::Relaxed)
+            && !stop.load(Ordering::Relaxed)
+            && !lost.load(Ordering::Relaxed)
+            && start.elapsed() < Duration::from_millis(4500)
+        {
+            if start.elapsed() >= Duration::from_millis(1500 * asked) {
+                asked += 1;
+                for f in wire.encode(&Cmd::Refresh, clock()) {
+                    if pipe.write(&f).is_err() {
+                        break;
+                    }
+                    std::thread::sleep(GAP);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        if heard.load(Ordering::Relaxed) {
+            out.send(Msg::Open(via));
+            break (pipe, wire, Some(Instant::now() + Duration::from_millis(900)));
+        }
+        pipe.close();
+        fail("The device does not answer. Close the ROSELINK app here and on your phone, then try again.".into());
     };
     if stop.load(Ordering::Relaxed) {
         pipe.close();
         return String::new();
     }
-    out.send(Msg::Open(via));
 
-    let mut wire = Wire::new(target.model);
     let mut send = |cmd: &Cmd| -> Result<(), String> {
         let quiet = matches!(cmd, Cmd::Refresh | Cmd::PollBattery | Cmd::SyncTime);
         for f in wire.encode(cmd, clock()) {
@@ -193,10 +247,7 @@ fn run(
         }
         Ok(())
     };
-    // The device needs a moment after the channel opens before it answers.
-    std::thread::sleep(Duration::from_millis(120));
-    let mut result = send(&Cmd::Refresh);
-    let mut again = Some(Instant::now() + Duration::from_millis(900));
+    let mut result = Ok(());
     let mut last_poll = Instant::now();
     let reason = loop {
         if let Err(e) = result {
@@ -234,60 +285,54 @@ fn run(
     reason
 }
 
-#[cfg(windows)]
-fn open_pipe(
-    t: &Target,
-    scan: &ScanHandle,
-    stop: &Arc<AtomicBool>,
-    on_data: &dyn Fn() -> OnData,
-) -> Result<(Box<dyn Pipe>, Via), String> {
-    let mut error = String::new();
-    let spp = |error: &mut String| -> Option<(Box<dyn Pipe>, Via)> {
-        match spp::open(t.bt_mac.filter(|_| t.model.spp)?, on_data()) {
-            Ok(p) => Some((Box::new(p), Via::Spp)),
-            Err(e) => {
-                *error = e;
-                None
-            }
+/// One way to reach a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Route {
+    Spp(u64),
+    Ble(u64),
+}
+
+impl Route {
+    fn via(self) -> Via {
+        match self {
+            Route::Spp(_) => Via::Spp,
+            Route::Ble(_) => Via::Ble,
         }
-    };
+    }
+}
+
+/// The serial channel first where the model has one, then Bluetooth LE.
+fn routes(t: &Target, scan: &ScanHandle, stop: &AtomicBool) -> Vec<Route> {
+    let mut out = Vec::new();
+    let spp = t.bt_mac.filter(|_| t.model.spp).map(Route::Spp);
     if t.paired {
-        if let Some(p) = spp(&mut error) {
-            return Ok(p);
-        }
+        out.extend(spp);
     }
     // The LE address is only known once the device has been heard advertising.
-    let deadline = Instant::now() + Duration::from_secs(if t.model.spp { 4 } else { 10 });
-    let mut ble = t.ble_mac;
+    let deadline = Instant::now() + Duration::from_secs(if t.model.spp { 0 } else { 8 });
+    let mut ble = t.ble_mac.or_else(|| scan.ble_for(t.bt_mac, &t.model.id));
     while ble.is_none() && Instant::now() < deadline && !stop.load(Ordering::Relaxed) {
-        ble = scan.ble_for(t.bt_mac, &t.model.id);
         std::thread::sleep(Duration::from_millis(150));
+        ble = scan.ble_for(t.bt_mac, &t.model.id);
     }
-    for addr in ble.into_iter().chain(t.bt_mac.filter(|_| ble.is_none() && !t.model.spp)) {
-        if stop.load(Ordering::Relaxed) {
-            return Err(String::new());
-        }
-        match ble::open(addr, t.model.proto, on_data()) {
-            Ok(p) => return Ok((Box::new(p), Via::Ble)),
-            Err(e) if error.is_empty() => error = e,
-            Err(_) => {}
-        }
-    }
+    // Many models use one address for both.
+    out.extend(ble.or(t.bt_mac).map(Route::Ble));
     if !t.paired {
-        if let Some(p) = spp(&mut error) {
-            return Ok(p);
-        }
+        out.extend(spp);
     }
-    Err(if error.is_empty() { "The device could not be found nearby".into() } else { error })
+    out
+}
+
+#[cfg(windows)]
+fn open_route(r: &Route, proto: Proto, on_data: OnData) -> Result<Box<dyn Pipe>, String> {
+    Ok(match *r {
+        Route::Spp(a) => Box::new(spp::open(a, on_data)?),
+        Route::Ble(a) => Box::new(ble::open(a, proto, on_data)?),
+    })
 }
 
 #[cfg(not(windows))]
-fn open_pipe(
-    _: &Target,
-    _: &ScanHandle,
-    _: &Arc<AtomicBool>,
-    _: &dyn Fn() -> OnData,
-) -> Result<(Box<dyn Pipe>, Via), String> {
+fn open_route(_: &Route, _: Proto, _: OnData) -> Result<Box<dyn Pipe>, String> {
     Err("Bluetooth is only available on Windows".into())
 }
 
@@ -480,6 +525,25 @@ mod tests {
         assert_eq!(d.len(), 3);
         assert_eq!((d[0].name.as_str(), d[0].model, d[0].ble_mac), ("My buds", Some("CERAMICS_MK2"), Some(70)));
         assert_eq!((d[2].name.as_str(), d[2].paired), ("MOKA", false));
+    }
+
+    #[test]
+    fn route_order() {
+        let stop = AtomicBool::new(false);
+        let scan = ScanHandle::default();
+        let mut t = Target {
+            model: crate::model::by_id("CERAMICS_MK2").unwrap(),
+            bt_mac: Some(5),
+            ble_mac: None,
+            paired: true,
+            preview: false,
+        };
+        assert_eq!(routes(&t, &scan, &stop), [Route::Spp(5), Route::Ble(5)]);
+        t.paired = false;
+        t.ble_mac = Some(6);
+        assert_eq!(routes(&t, &scan, &stop), [Route::Ble(6), Route::Spp(5)]);
+        t.model = crate::model::by_id("CERAMICS").unwrap();
+        assert_eq!(routes(&t, &scan, &stop), [Route::Ble(6)]);
     }
 
     #[test]

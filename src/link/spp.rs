@@ -23,7 +23,7 @@ fn error_text(code: i32) -> String {
             "The device did not answer. Check that it is on and nearby.".into()
         }
         WSAECONNREFUSED | WSAEADDRINUSE | WSAEACCES => {
-            "The control channel is busy. Close the ROSELINK app here and on your phone.".into()
+            format!("The control channel is busy ({code}). Close the ROSELINK app here and on your phone.")
         }
         WSASERVICE_NOT_FOUND | WSAEADDRNOTAVAIL => {
             "This device has no control channel. Check the selected model.".into()

@@ -242,6 +242,7 @@ impl RoseApp {
                         self.config.save();
                     }
                 }
+                Msg::Note(_) => {}
                 Msg::Sent(seq) => {
                     c.sent.push(seq);
                     if c.sent.len() > 24 {
