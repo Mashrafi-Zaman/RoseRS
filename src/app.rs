@@ -199,6 +199,7 @@ impl RoseApp {
             has_case,
             case: known.map(|p| Cell { percent: Some(*p), charging: false }),
             case_old: known.is_some(),
+            case_time: self.config.case_times.get(&key).cloned(),
             ..State::default()
         };
         self.conn = Some(Conn {
@@ -323,7 +324,11 @@ impl RoseApp {
                         }
                         let case = c.state.case.and_then(|x| x.percent).filter(|_| !c.state.case_old);
                         if let (true, Some(p), Some(m)) = (has_case(c), case, c.saved.bt_mac) {
-                            if self.config.cases.insert(mac_text(m), p) != Some(p) {
+                            let now = crate::link::clock().text();
+                            c.state.case_time = Some(now.clone());
+                            let level = self.config.cases.insert(mac_text(m), p);
+                            let time = self.config.case_times.insert(mac_text(m), now.clone());
+                            if level != Some(p) || time.as_ref() != Some(&now) {
                                 self.config.save();
                             }
                         }
@@ -353,6 +358,11 @@ impl RoseApp {
     fn act(&mut self, a: Act) {
         match a {
             Act::Send(cmd) => {
+                // A curve still waiting to be sent must not undo the mode just chosen.
+                if matches!(cmd, Cmd::Eq(_) | Cmd::Bass(_)) {
+                    self.eq_due = None;
+                    self.draft.eq = None;
+                }
                 if let Some(c) = &mut self.conn {
                     for ev in State::expected(&cmd, c.model) {
                         c.state.apply(&ev);

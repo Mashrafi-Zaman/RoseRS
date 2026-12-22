@@ -100,7 +100,7 @@ fn hero(ui: &mut Ui, c: &Conn, acts: &Acts) {
             }
         }
         ui.add_space(8.0);
-        batteries(ui, m, s);
+        batteries(ui, m, s, acts);
     });
 }
 
@@ -135,7 +135,7 @@ pub fn cells(m: &Model, s: &State) -> Vec<Battery> {
 }
 
 /// Battery tiles in one row.
-fn batteries(ui: &mut Ui, m: &Model, s: &State) {
+pub fn batteries(ui: &mut Ui, m: &Model, s: &State, acts: &Acts) {
     let cells = cells(m, s);
     let n = cells.len().max(1) as f32;
     let gap = 10.0;
@@ -144,11 +144,32 @@ fn batteries(ui: &mut Ui, m: &Model, s: &State) {
         ui.spacing_mut().item_spacing.x = gap;
         for c in cells {
             let r = battery(ui, size, &c);
-            if c.old {
-                r.on_hover_text("Put an earphone in the case to update its level");
+            if s.has_case && c.label == "Case" {
+                // The case only reports through an earphone inside it.
+                let r = r.interact(eframe::egui::Sense::click()).on_hover_text("About the case battery");
+                hand_on_hover(&r);
+                if r.clicked() {
+                    acts.push(Act::Tell("Case battery".into(), case_text(s)));
+                }
             }
         }
     });
+}
+
+/// What is known about the charging case, and how to get a fresh level.
+fn case_text(s: &State) -> String {
+    let level = s.case.and_then(|c| c.percent);
+    let known = match (level, s.case_old) {
+        (Some(p), true) => format!("Last known level: {p}%"),
+        (Some(p), false) => format!("Level now: {p}%"),
+        _ => "No level known yet".to_owned(),
+    };
+    let time = s.case_time.as_ref().filter(|_| level.is_some()).map_or(String::new(), |t| format!("\nUpdated: {t}"));
+    format!(
+        "{known}{time}\n\n\
+         Put an earphone in the case. The level updates as soon as the earphones report it.\n\n\
+         If it still doesn't update, the case may be empty. Charge it and try again."
+    )
 }
 
 fn noise(ui: &mut Ui, m: &Model, spec: &NoiseSpec, s: &State, one_ear: bool, acts: &Acts) {

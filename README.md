@@ -12,7 +12,8 @@ ROSE Technics.
 - Finds ROSE devices nearby, keeps a list of the ones you added, and connects by itself
 - Battery, firmware version, nickname and connection popup
 - Noise control with levels, wind reduction, adaptive and extreme modes
-- Equalizer presets, ten-band custom curves you can save, bass boost, gain,
+- Equalizer presets with their measured sound curve (Ceramics MK2), ten-band custom curves
+  you can save, bass boost, gain,
   hearing protection, codec, spatial audio
 - Touch, tap and wheel actions, noise control cycle, prompt volume and language
 - Game mode, dual device, in-ear detection, find my device

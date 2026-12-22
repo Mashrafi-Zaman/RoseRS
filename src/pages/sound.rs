@@ -225,18 +225,32 @@ fn eq_card(
             }
         }
     }
+    let on = custom && on_custom(current);
+    if on {
+        ui.add_space(10.0);
+        if let Some(b) = equalizer(ui, &bands, &EQ_BANDS, EQ_LIMIT) {
+            acts.push(Act::SendEq(b));
+        }
+        note(ui, "Drag the points to shape the sound");
+    } else if let Some(x) = spec.presets.iter().chain(&spec.game).find(|x| Some(x.idx) == current) {
+        if x.curve.is_empty() {
+            note(ui, "No measured curve is available for this mode");
+        } else {
+            ui.add_space(10.0);
+            let base = spec.presets.iter().find(|p| p.label == "HIFI" && p.idx != x.idx);
+            response(ui, &x.label, &x.curve, base.map(|b| (b.label.as_str(), b.curve.as_slice())));
+            note(ui, "Measured sound of this mode. The rise near 3 kHz is normal for earphones.");
+        }
+    }
     if !custom {
         if spec.custom && s.firmware.is_some() {
             note(ui, "A custom equalizer needs newer firmware");
         }
         return;
     }
-    ui.add_space(10.0);
-    let on = on_custom(current);
-    if let Some(b) = equalizer(ui, &bands, &EQ_BANDS, EQ_LIMIT, on) {
-        acts.push(Act::SendEq(b));
+    if !on && cfg.eq_presets.is_empty() {
+        return;
     }
-    note(ui, if on { "Drag the points to shape the sound" } else { "Drag a point to switch to your own curve" });
     ui.add_space(8.0);
     separator(ui);
     ui.add_space(8.0);
@@ -252,23 +266,26 @@ fn my_presets(ui: &mut Ui, bands: &[i8; 10], on: bool, draft: &mut Draft, cfg: &
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         for (i, x) in cfg.eq_presets.iter().enumerate() {
-            if chip(ui, ("mine", i), &x.name, draft.eq_edit == Some(i)) {
+            if chip(ui, ("mine", i), &x.name, on && draft.eq_edit == Some(i)) {
                 draft.eq_edit = Some(i);
                 draft.eq_name = x.name.clone();
                 acts.push(Act::SendEq(x.bands));
             }
         }
-        if chip(ui, "new", "+  New", draft.eq_edit.is_none()) {
+        if on && chip(ui, "new", "+  New", draft.eq_edit.is_none()) {
             draft.eq_edit = None;
             draft.eq_name.clear();
         }
     });
+    // Editing belongs to the custom curve.
+    if !on {
+        return;
+    }
     ui.add_space(6.0);
     let name = draft.eq_name.trim().to_owned();
     let old = draft.eq_edit.map(|i| cfg.eq_presets[i].clone());
     let changed = old.as_ref().is_none_or(|o| o.name != name || o.bands != *bands);
-    // Without a custom curve in use there is nothing to save yet.
-    let ready = !name.is_empty() && changed && (on || old.is_some());
+    let ready = !name.is_empty() && changed;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         let edit = ui.add(text_field(&mut draft.eq_name, "Name this curve", 190.0));

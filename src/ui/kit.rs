@@ -620,7 +620,6 @@ pub fn equalizer(
     bands: &[i8; 10],
     names: &[&str; 10],
     limit: i8,
-    active: bool,
 ) -> Option<[i8; 10]> {
     let p = palette();
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 196.0), Sense::hover());
@@ -640,7 +639,7 @@ pub fn equalizer(
     }
     let step = plot.width() / 10.0;
     let x = |i: usize| plot.left() + step * (i as f32 + 0.5);
-    let accent = if active { p.primary } else { p.outline };
+    let accent = p.primary;
     // Smooth curve through the bands, filled down to 0 dB.
     let shown: Vec<f32> = (0..10)
         .map(|i| ui.ctx().animate_value_with_time(ui.id().with(("eq", i)), bands[i] as f32, 0.08))
@@ -730,4 +729,118 @@ pub fn equalizer(
         }
     }
     out
+}
+
+/// Lowest and highest frequency of a measured curve.
+const CURVE_HZ: (f32, f32) = (20.3, 17000.0);
+
+/// A measured frequency response, with another one dashed for comparison.
+pub fn response(ui: &mut Ui, name: &str, curve: &[f32], other: Option<(&str, &[f32])>) {
+    const RANGE: f32 = 15.0;
+    /// Measuring rigs disagree above this.
+    const SURE_HZ: f32 = 7000.0;
+    let p = palette();
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 220.0), Sense::hover());
+    let painter = ui.painter();
+    let plot = Rect::from_min_max(r.min + vec2(34.0, 26.0), r.max - vec2(8.0, 24.0));
+    let (lo, hi) = (20f32.ln(), 20000f32.ln());
+    let x = |hz: f32| plot.left() + (hz.ln() - lo) / (hi - lo) * plot.width();
+    let y = |db: f32| plot.center().y - db / RANGE * plot.height() / 2.0;
+    let grid = |t: f32| Stroke::new(1.0_f32, color_lerp(p.surface_container, p.outline_variant, t));
+    for db in [-15i32, -10, -5, 0, 5, 10, 15] {
+        painter.hline(plot.x_range(), y(db as f32), grid(if db == 0 { 1.0 } else { 0.5 }));
+        painter.text(
+            pos2(plot.left() - 8.0, y(db as f32)),
+            Align2::RIGHT_CENTER,
+            if db > 0 { format!("+{db}") } else { db.to_string() },
+            font_mono(10.0),
+            p.on_surface_variant,
+        );
+    }
+    for (hz, text) in [
+        (20.0, "20"),
+        (50.0, "50"),
+        (100.0, "100"),
+        (200.0, "200"),
+        (500.0, "500"),
+        (1000.0, "1k"),
+        (2000.0, "2k"),
+        (5000.0, "5k"),
+        (10000.0, "10k"),
+        (20000.0, "20k"),
+    ] {
+        painter.vline(x(hz), plot.y_range(), grid(0.4));
+        let at = pos2(x(hz).clamp(plot.left() + 6.0, plot.right() - 8.0), r.bottom() - 8.0);
+        painter.text(at, Align2::CENTER_CENTER, text, font_mono(10.5), p.on_surface_variant);
+    }
+    let hz = |i: usize, n: usize| {
+        CURVE_HZ.0 * (CURVE_HZ.1 / CURVE_HZ.0).powf(i as f32 / (n - 1).max(1) as f32)
+    };
+    let points = |c: &[f32]| -> Vec<(f32, Pos2)> {
+        c.iter()
+            .enumerate()
+            .map(|(i, v)| (hz(i, c.len()), pos2(x(hz(i, c.len())), y(v.clamp(-RANGE, RANGE)))))
+            .collect()
+    };
+    let part = |all: &[(f32, Pos2)], sure: bool| -> Vec<Pos2> {
+        let cut = all.partition_point(|q| q.0 <= SURE_HZ);
+        let range = if sure { &all[..cut] } else { &all[cut.saturating_sub(1)..] };
+        range.iter().map(|q| q.1).collect()
+    };
+    if let Some((_, c)) = other {
+        let all = points(c);
+        for (sure, t) in [(true, 0.75), (false, 0.4)] {
+            let st = Stroke::new(1.4_f32, color_lerp(p.surface_container, p.on_surface_variant, t));
+            painter.extend(Shape::dashed_line(&part(&all, sure), st, 5.0, 4.0));
+        }
+    }
+    let all = points(curve);
+    for (sure, t) in [(false, 0.45), (true, 1.0)] {
+        let st = Stroke::new(2.4_f32, color_lerp(p.surface_container, p.primary, t));
+        painter.add(Shape::line(part(&all, sure), st));
+    }
+    // Names of the lines.
+    let mut right = plot.right();
+    let mut key = |text: &str, col: Color32, dashed: bool| {
+        let g = painter.layout_no_wrap(text.to_owned(), font_medium(11.4), p.on_surface_variant);
+        let at = pos2(right - g.size().x, r.top() + 10.0);
+        let w = 20.0;
+        let l = [pos2(at.x - w - 6.0, at.y), pos2(at.x - 6.0, at.y)];
+        if dashed {
+            painter.extend(Shape::dashed_line(&l, Stroke::new(1.6_f32, col), 5.0, 3.0));
+        } else {
+            painter.line_segment(l, Stroke::new(2.4_f32, col));
+        }
+        right = at.x - w - 22.0;
+        painter.galley(at - vec2(0.0, g.size().y / 2.0), g, p.on_surface_variant);
+    };
+    if let Some((n, _)) = other {
+        key(&format!("{n} for comparison"), p.on_surface_variant, true);
+    }
+    key(name, p.primary, false);
+    painter.text(
+        pos2(plot.left(), r.top() + 10.0),
+        Align2::LEFT_CENTER,
+        "Fainter above 7 kHz: less certain",
+        font_regular(11.0),
+        p.on_surface_variant,
+    );
+    // Reading under the pointer.
+    if let Some(m) = resp.hover_pos().filter(|m| plot.x_range().contains(m.x)) {
+        let near = all.iter().zip(curve).min_by(|a, b| {
+            (a.0 .1.x - m.x).abs().total_cmp(&(b.0 .1.x - m.x).abs())
+        });
+        if let Some(((f, at), v)) = near {
+            painter.vline(at.x, plot.y_range(), Stroke::new(1.0_f32, p.outline));
+            painter.circle(*at, 4.5, p.primary, Stroke::new(2.0_f32, p.surface_container));
+            let f = if *f >= 1000.0 { format!("{:.1} kHz", f / 1000.0) } else { format!("{f:.0} Hz") };
+            let g = painter.layout_no_wrap(format!("{f}   {v:+.1} dB"), font_medium(11.6), p.on_surface);
+            let size = g.size() + vec2(18.0, 10.0);
+            let left = (at.x - size.x / 2.0).clamp(plot.left(), plot.right() - size.x);
+            let top = if at.y - plot.top() > size.y + 12.0 { at.y - size.y - 10.0 } else { at.y + 12.0 };
+            let b = Rect::from_min_size(pos2(left, top), size);
+            painter.rect_filled(b, Rounding::same(9.0), p.surface_container_highest);
+            painter.galley(b.center() - g.size() / 2.0, g, p.on_surface);
+        }
+    }
 }

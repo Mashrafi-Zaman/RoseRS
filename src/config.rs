@@ -58,6 +58,8 @@ pub struct Config {
     pub eq_presets: Vec<EqPreset>,
     /// Last measured charging case level, per Bluetooth address.
     pub cases: BTreeMap<String, u8>,
+    /// When that level was measured, as text.
+    pub case_times: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -72,6 +74,7 @@ impl Default for Config {
             last: None,
             eq_presets: Vec::new(),
             cases: BTreeMap::new(),
+            case_times: BTreeMap::new(),
         }
     }
 }
@@ -110,6 +113,7 @@ impl Config {
         self.devices.retain(|x| x.key() != key);
         self.names.remove(key);
         self.cases.remove(key);
+        self.case_times.remove(key);
         self.single_anc.remove(key);
     }
 

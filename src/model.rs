@@ -81,6 +81,10 @@ pub struct Preset {
     pub idx: u8,
     #[serde(default)]
     pub since: u32,
+    /// Measured sound, in dB against HIFI at 1 kHz: evenly spaced on a log scale
+    /// from 20.3 Hz to 17 kHz. Empty when nobody measured it.
+    #[serde(default)]
+    pub curve: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

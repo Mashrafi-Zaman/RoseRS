@@ -56,6 +56,8 @@ pub struct State {
     pub has_case: bool,
     /// The case level is from an earlier time.
     pub case_old: bool,
+    /// When the case level was last measured.
+    pub case_time: Option<String>,
     pub firmware: Option<String>,
     pub dongle: Option<String>,
     pub noise: Option<NoiseMode>,

@@ -216,6 +216,16 @@ pub struct Clock {
     pub second: u8,
 }
 
+impl Clock {
+    /// Such as "23 Dec 2026, 04:10".
+    pub fn text(&self) -> String {
+        const MONTHS: [&str; 12] =
+            ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        let month = MONTHS[(self.month.clamp(1, 12) - 1) as usize];
+        format!("{} {month} {}, {:02}:{:02}", self.day, self.year, self.hour, self.minute)
+    }
+}
+
 /// Encoder and stream decoder for one connection.
 pub struct Wire {
     model: &'static Model,

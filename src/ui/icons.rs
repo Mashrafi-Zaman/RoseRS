@@ -43,6 +43,7 @@ pub enum Icon {
     Clock,
     Info,
     Theme,
+    Back,
     Power,
 }
 
@@ -240,6 +241,10 @@ pub fn paint(p: &Painter, icon: Icon, c: Pos2, s: f32, col: Color32, bg: Color32
         Icon::Clock => {
             p.circle_stroke(c, s * 0.38, st);
             p.add(Shape::line(vec![at(0.0, -0.2), at(0.0, 0.02), at(0.15, 0.11)], st));
+        }
+        Icon::Back => {
+            p.line_segment([at(-0.36, 0.0), at(0.38, 0.0)], st);
+            p.add(Shape::line(vec![at(-0.06, -0.31), at(-0.37, 0.0), at(-0.06, 0.31)], st));
         }
         Icon::Theme => {
             // Half light, half dark.

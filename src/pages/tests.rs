@@ -121,3 +121,59 @@ fn clicks_send_the_right_command() {
     // A loud sound is never played without asking.
     assert!(matches!(click("CERAMICS_MK2", 2, "Both").as_slice(), [Act::Ask(_)]));
 }
+
+#[test]
+fn measured_curves() {
+    let eq = crate::model::by_id("CERAMICS_MK2").unwrap().eq.as_ref().unwrap();
+    let at = |label: &str, hz: f32| {
+        let c = &eq.presets.iter().find(|x| x.label == label).unwrap().curve;
+        assert_eq!(c.len(), 193);
+        let k = (hz / 20.3).ln() / (17000.0f32 / 20.3).ln() * 192.0;
+        c[k.round() as usize]
+    };
+    let near = |a: f32, b: f32| assert!((a - b).abs() < 0.5, "{a} is not {b}");
+    near(at("HIFI", 1000.0), 0.0);
+    near(at("POP", 1000.0) - at("HIFI", 1000.0), -2.4);
+    near(at("ROCK", 50.0) - at("HIFI", 50.0), 3.3);
+    near(at("ROCK", 12000.0) - at("HIFI", 12000.0), 3.3);
+}
+
+#[test]
+fn case_battery_explains_itself() {
+    let m = crate::model::by_id("CERAMICS_MK2").unwrap();
+    let mut s = State { has_case: true, ..Default::default() };
+    let tell = |s: &State| {
+        let ctx = context();
+        let mut text = Vec::new();
+        for press in [None, Some(true), Some(false)] {
+            let acts = Acts::default();
+            let at = pos2(560.0, 40.0);
+            let mut events = vec![egui::Event::PointerMoved(at)];
+            events.extend(press.map(|pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            }));
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(700.0, 300.0))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| pages::device::batteries(ui, m, s, &acts));
+            });
+            text.extend(acts.take().into_iter().filter_map(|a| match a {
+                Act::Tell(_, t) => Some(t),
+                _ => None,
+            }));
+        }
+        assert_eq!(text.len(), 1);
+        text.remove(0)
+    };
+    assert!(tell(&s).starts_with("No level known yet"));
+    s.case = Some(crate::proto::Cell { percent: Some(60), charging: false });
+    s.case_old = true;
+    s.case_time = Some("1 Jan 2026, 10:05".into());
+    assert!(tell(&s).starts_with("Last known level: 60%\nUpdated: 1 Jan 2026, 10:05"));
+}
