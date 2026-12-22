@@ -133,6 +133,9 @@ pub struct Model {
     pub name: String,
     #[serde(default)]
     pub code: String,
+    /// Chinese radio approval number.
+    #[serde(default)]
+    pub cmiit: Option<String>,
     pub proto: Proto,
     #[serde(default)]
     pub ids: Vec<String>,

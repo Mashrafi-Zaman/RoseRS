@@ -2,7 +2,8 @@
 
 #[cfg(windows)]
 mod ble;
-mod preview;
+#[cfg(debug_assertions)]
+mod sample;
 #[cfg(windows)]
 mod spp;
 #[cfg(windows)]
@@ -32,7 +33,6 @@ pub struct Found {
 pub enum Via {
     Spp,
     Ble,
-    Preview,
 }
 
 impl Via {
@@ -40,7 +40,6 @@ impl Via {
         match self {
             Via::Spp => "Bluetooth",
             Via::Ble => "Bluetooth LE",
-            Via::Preview => "Preview",
         }
     }
 }
@@ -70,7 +69,6 @@ pub struct Target {
     pub bt_mac: Option<u64>,
     pub ble_mac: Option<u64>,
     pub paired: bool,
-    pub preview: bool,
 }
 
 /// An open or opening connection. Dropping it closes the link.
@@ -81,22 +79,27 @@ pub struct Link {
 }
 
 impl Link {
-    pub fn open(target: Target, scan: ScanHandle, wake: Waker) -> Link {
+    fn start(run: impl FnOnce(Sender<Cmd>, Receiver<Cmd>, &Out, &Arc<AtomicBool>) -> String + Send + 'static, wake: Waker) -> Link {
         let (tx, cmd_rx) = channel();
         let (msg_tx, rx) = channel();
         let stop = Arc::new(AtomicBool::new(false));
         let out = Out { tx: msg_tx, wake };
         let (cmd_tx, flag) = (tx.clone(), stop.clone());
         std::thread::spawn(move || {
-            let end = if target.preview {
-                preview::run(target.model, cmd_rx, &out, &flag);
-                String::new()
-            } else {
-                run(target, scan, cmd_tx, cmd_rx, &out, &flag)
-            };
+            let end = run(cmd_tx, cmd_rx, &out, &flag);
             out.send(Msg::Closed(end));
         });
         Link { tx, rx, stop }
+    }
+
+    pub fn open(target: Target, scan: ScanHandle, wake: Waker) -> Link {
+        Self::start(move |tx, rx, out, stop| run(target, scan, tx, rx, out, stop), wake)
+    }
+
+    /// Pretend device for development builds.
+    #[cfg(debug_assertions)]
+    pub fn sample(model: &'static Model, wake: Waker) -> Link {
+        Self::start(move |_, rx, out, stop| sample::run(model, rx, out, stop), wake)
     }
 
     pub fn send(&self, cmd: Cmd) {
@@ -369,6 +372,20 @@ pub fn clock() -> Clock {
     Clock { year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0 }
 }
 
+/// Seconds since midnight, with the fraction.
+pub fn day_seconds() -> f64 {
+    #[cfg(windows)]
+    let ms = unsafe {
+        let mut t = std::mem::zeroed();
+        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
+        t.wMilliseconds
+    };
+    #[cfg(not(windows))]
+    let ms = 0u16;
+    let c = clock();
+    f64::from(c.hour) * 3600.0 + f64::from(c.minute) * 60.0 + f64::from(c.second) + f64::from(ms) / 1000.0
+}
+
 /// Everything heard from the radio so far, shared with the scanning thread.
 #[derive(Clone, Default)]
 pub struct ScanHandle(Arc<Mutex<ScanState>>);
@@ -378,6 +395,10 @@ struct ScanState {
     paired: Vec<Found>,
     heard: Vec<Heard>,
     radio: Option<bool>,
+    /// Listening disturbs the sound, so it stops while a device is connected.
+    paused: bool,
+    /// Start listening afresh.
+    restart: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -410,7 +431,7 @@ impl ScanHandle {
                     paired: true,
                     active,
                 };
-                h.set_paired(true, vec![f("CERAMICS-MK2", 1, false), f("ROSE CAMBRIAN", 2, false), f("Soundbar", 3, true)]);
+                h.set_paired(true, vec![f("CERAMICS-MK2", 1, true), f("ROSE CAMBRIAN", 2, true), f("Soundbar", 3, true)]);
             }
         }
         h
@@ -419,6 +440,27 @@ impl ScanHandle {
     /// None until known, then whether a Bluetooth radio is switched on.
     pub fn radio(&self) -> Option<bool> {
         self.0.lock().unwrap().radio
+    }
+
+    pub fn pause(&self, on: bool) {
+        self.0.lock().unwrap().paused = on;
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn paused(&self) -> bool {
+        self.0.lock().unwrap().paused
+    }
+
+    /// Forgets what was heard and listens again.
+    pub fn rescan(&self) {
+        let mut s = self.0.lock().unwrap();
+        s.heard.clear();
+        s.restart = true;
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn take_restart(&self) -> bool {
+        std::mem::take(&mut self.0.lock().unwrap().restart)
     }
 
     fn ble_for(&self, bt: Option<u64>, model: &str) -> Option<u64> {
@@ -500,7 +542,7 @@ fn merge<'a>(paired: &[Found], heard: impl Iterator<Item = &'a Heard>) -> Vec<Fo
 /// Everything a pretend device of this model reports.
 #[cfg(test)]
 pub fn sample_reports(m: &Model) -> Vec<Event> {
-    preview::initial(m)
+    sample::initial(m)
 }
 
 #[cfg(test)]
@@ -536,7 +578,6 @@ mod tests {
             bt_mac: Some(5),
             ble_mac: None,
             paired: true,
-            preview: false,
         };
         assert_eq!(routes(&t, &scan, &stop), [Route::Spp(5), Route::Ble(5)]);
         t.paired = false;

@@ -9,16 +9,15 @@ ROSE Technics.
 
 ## What it does
 
-- Battery, firmware version and connection state
+- Finds ROSE devices nearby, keeps a list of the ones you added, and connects by itself
+- Battery, firmware version, nickname and connection popup
 - Noise control with levels, wind reduction, adaptive and extreme modes
 - Equalizer presets, ten-band custom curves you can save, bass boost, gain,
   hearing protection, codec, spatial audio
 - Touch, tap and wheel actions, noise control cycle, prompt volume and language
 - Game mode, dual device, in-ear detection, find my device
 - Speaker groups, headset recording mode, and the full microphone panel
-- 54 models, plus a preview mode to look at any of them without the hardware
-
-It does not install firmware. Use the official app for that.
+- 54 models
 
 ## Build
 
@@ -38,6 +37,6 @@ Inno Setup 6 for the installer.
 | --- | --- |
 | `data/models.json` | What each model supports |
 | `src/proto` | The four wire protocols |
-| `src/link` | Bluetooth serial and LE connections, device discovery, preview device |
+| `src/link` | Bluetooth serial and LE connections, device discovery |
 | `src/pages`, `src/ui` | Screens and widgets |
 | `tests/data` | Reference bytes for every command |

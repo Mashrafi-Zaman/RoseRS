@@ -238,18 +238,18 @@ pub fn sync_theme(ctx: &egui::Context, mode: ThemeMode) -> Palette {
     visuals.widgets.noninteractive.bg_fill = p.surface_container;
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.on_surface);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.outline_variant);
-    visuals.widgets.noninteractive.rounding = Rounding::same(8.0);
+    visuals.widgets.noninteractive.rounding = Rounding::same(12.0);
     visuals.widgets.inactive.bg_fill = p.surface_container_high;
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.on_surface);
     visuals.widgets.inactive.bg_stroke = Stroke::NONE;
-    visuals.widgets.inactive.rounding = Rounding::same(8.0);
+    visuals.widgets.inactive.rounding = Rounding::same(12.0);
     visuals.widgets.hovered.bg_fill = p.surface_container_highest;
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.on_surface);
     visuals.widgets.hovered.bg_stroke = Stroke::NONE;
-    visuals.widgets.hovered.rounding = Rounding::same(8.0);
+    visuals.widgets.hovered.rounding = Rounding::same(12.0);
     visuals.widgets.active.bg_fill = p.primary;
     visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.on_primary);
-    visuals.widgets.active.rounding = Rounding::same(8.0);
+    visuals.widgets.active.rounding = Rounding::same(12.0);
     visuals.selection.bg_fill = p.primary_container;
     visuals.selection.stroke = Stroke::new(1.0_f32, p.on_primary_container);
 
@@ -258,12 +258,27 @@ pub fn sync_theme(ctx: &egui::Context, mode: ThemeMode) -> Palette {
     p
 }
 
+/// Very soft: cards should look lifted, not outlined twice.
+fn card_shadow() -> Color32 {
+    if palette().is_dark {
+        Color32::from_black_alpha(40)
+    } else {
+        Color32::from_rgba_unmultiplied(40, 60, 110, 16)
+    }
+}
+
 pub fn m3_card_frame(padding: f32) -> egui::Frame {
     let p = palette();
     egui::Frame::none()
         .fill(p.surface_container)
         .stroke(Stroke::new(1.0_f32, p.outline_variant))
-        .rounding(Rounding::same(18.0))
+        .rounding(Rounding::same(20.0))
+        .shadow(egui::epaint::Shadow {
+            offset: Vec2::new(0.0, 2.0),
+            blur: 10.0,
+            spread: 0.0,
+            color: card_shadow(),
+        })
         .inner_margin(egui::Margin::same(padding))
 }
 
@@ -273,12 +288,16 @@ pub fn hand_on_hover(resp: &egui::Response) {
     }
 }
 
-pub struct ClickButton<'a>(pub egui::Button<'a>);
+pub struct ClickButton<'a>(egui::Button<'a>, Vec2);
 
 impl egui::Widget for ClickButton<'_> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
-        let resp = self.0.ui(ui);
-        hand_on_hover(&resp);
+        // Centres the label whatever the direction of the surrounding layout.
+        let layout = egui::Layout::centered_and_justified(egui::Direction::TopDown);
+        let resp = ui.allocate_ui_with_layout(self.1, layout, |ui| self.0.ui(ui)).inner;
+        if resp.sense.click {
+            hand_on_hover(&resp);
+        }
         resp
     }
 }
@@ -295,7 +314,9 @@ pub fn m3_filled_button(label: &str, min_size: Vec2, enabled: bool) -> ClickButt
             .fill(fill)
             .stroke(Stroke::NONE)
             .rounding(Rounding::same(min_size.y * 0.5))
+            .sense(if enabled { Sense::click() } else { Sense::hover() })
             .min_size(min_size),
+        min_size,
     )
 }
 
@@ -312,7 +333,9 @@ pub fn m3_tonal_button(label: &str, min_size: Vec2, enabled: bool) -> ClickButto
             .fill(fill)
             .stroke(Stroke::NONE)
             .rounding(Rounding::same(min_size.y * 0.5))
+            .sense(if enabled { Sense::click() } else { Sense::hover() })
             .min_size(min_size),
+        min_size,
     )
 }
 
@@ -336,7 +359,9 @@ pub fn m3_danger_button(label: &str, min_size: Vec2, enabled: bool) -> ClickButt
             .fill(fill)
             .stroke(Stroke::NONE)
             .rounding(Rounding::same(min_size.y * 0.5))
+            .sense(if enabled { Sense::click() } else { Sense::hover() })
             .min_size(min_size),
+        min_size,
     )
 }
 

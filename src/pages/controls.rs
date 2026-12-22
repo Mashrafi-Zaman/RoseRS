@@ -9,6 +9,7 @@ use crate::link::mac_text;
 use crate::model::{KeySpec, Kind, Model, Proto};
 use crate::proto::*;
 use crate::state::{key_value, GroupState, State};
+use crate::ui::icons::Icon;
 use crate::ui::kit::*;
 use crate::ui::*;
 
@@ -96,14 +97,13 @@ fn keys(
     match switch {
         Some(v) => {
             on = v.unwrap_or(true);
-            if let Some(v) = toggle(ui, title.0, title.1, v) {
+            if let Some(v) = section_switch(ui, Icon::Controls, title.0, title.1, v) {
                 acts.send(set(v));
             }
-            ui.add_space(4.0);
             separator(ui);
             ui.add_space(6.0);
         }
-        None => heading(ui, title.0, title.1),
+        None => section(ui, Icon::Controls, title.0, title.1),
     }
     let actions: Vec<&str> = spec.actions.iter().map(|a| a.label.as_str()).collect();
     ui.add_enabled_ui(on, |ui| {
@@ -154,7 +154,7 @@ fn keys(
 }
 
 fn anc_cycle(ui: &mut Ui, m: &Model, s: &State, acts: &Acts) {
-    heading(ui, "Noise control by touch", "The modes a press steps through. Pick at least two.");
+    section(ui, Icon::Anc, "Noise control by touch", "The modes a press steps through");
     let has = |x: &str| m.noise.as_ref().is_none_or(|n| n.modes.iter().any(|y| y == x));
     let now = s.cycle.unwrap_or_default();
     let all: [(&str, &str, bool, fn(&mut Cycle, bool)); 4] = [
@@ -170,10 +170,15 @@ fn anc_cycle(ui: &mut Ui, m: &Model, s: &State, acts: &Acts) {
         if let Some(on) = toggle(ui, name, "", s.cycle.map(|_| v)) {
             let mut next = now;
             set(&mut next, on);
-            if next.count() >= 2 {
+            // Modes this model does not have don't count.
+            let left = [("anc", next.anc), ("wind", next.wind), ("trans", next.trans), ("normal", next.normal)]
+                .iter()
+                .filter(|(id, on)| *on && has(id))
+                .count();
+            if left >= 2 {
                 acts.send(Cmd::AncCycle(next));
             } else {
-                acts.push(Act::Toast("At least two modes must stay on".into()));
+                acts.push(Act::Hint("At least two modes must stay on".into()));
             }
         }
     }
@@ -181,7 +186,7 @@ fn anc_cycle(ui: &mut Ui, m: &Model, s: &State, acts: &Acts) {
 
 fn prompt(ui: &mut Ui, m: &Model, s: &State, acts: &Acts) {
     let p = palette();
-    heading(ui, "Voice and sounds", "");
+    section(ui, Icon::Voice, "Voice and sounds", "Prompts the device plays");
     if let Some(d) = &m.ding {
         ui.label(medium_text("Prompt volume", 12.6, p.on_surface));
         ui.add_space(4.0);
@@ -211,8 +216,9 @@ fn find(ui: &mut Ui, m: &Model, s: &State, acts: &Acts) {
     let sides = m.kind == Kind::Tws;
     // The older earphone protocol has no command for both sides at once.
     let both = !matches!(m.proto, Proto::Zt229 | Proto::Zt219);
-    heading(
+    section(
         ui,
+        Icon::Find,
         "Find my device",
         "Plays a loud sound. Take the device off your ears first.",
     );
@@ -263,8 +269,9 @@ fn fit(ui: &mut Ui, s: &State, draft: &mut Draft, acts: &Acts) {
 }
 
 fn pro_mic(ui: &mut Ui, s: &State, acts: &Acts) {
-    heading(
+    section(
         ui,
+        Icon::Device(Kind::Mic),
         "Professional recording",
         "High-quality microphone sound through the 2.4 GHz receiver",
     );
@@ -318,8 +325,9 @@ fn mac(m: &[u8; 6]) -> String {
 
 fn group(ui: &mut Ui, g: &GroupState, acts: &Acts) {
     let p = palette();
-    if let Some(v) = toggle(
+    if let Some(v) = section_switch(
         ui,
+        Icon::Device(Kind::Speaker),
         "Speaker group",
         "Play the same sound on several speakers",
         g.on,
@@ -351,7 +359,7 @@ fn group(ui: &mut Ui, g: &GroupState, acts: &Acts) {
         Some(g.stereo),
     ) {
         if v && g.speakers.len() > 1 {
-            acts.push(Act::Toast("Remove speakers until one is left first".into()));
+            acts.push(Act::Hint("Remove speakers until one is left first".into()));
         } else {
             acts.send(Cmd::Group { on: true, stereo: v });
         }

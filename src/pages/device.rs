@@ -1,10 +1,10 @@
 //! Battery, noise control and the switches used most.
 
-use eframe::egui::{vec2, Sense, Ui};
+use eframe::egui::{self, vec2, Align, Layout, Rect, Sense, Ui, UiBuilder};
 
 use crate::app::{Act, Acts, Conn};
 use crate::link::Via;
-use crate::model::{Codec, Kind, Model, Proto, Slot};
+use crate::model::{Codec, Kind, Model, NoiseSpec, Proto, Slot};
 use crate::proto::*;
 use crate::state::State;
 use crate::ui::icons::Icon;
@@ -23,126 +23,141 @@ const TRANS: [(u8, &str, &str); 3] = [
     (1, "Comfort", "Lets in a little of your surroundings"),
 ];
 
-pub fn show(ui: &mut Ui, c: &Conn, acts: &Acts) {
+/// Shown when a setting needs both earphones and one is missing or in the case.
+pub const BOTH: &str = "Take both earphones out of the case first";
+
+/// Some settings only work while both earphones are out of the case.
+pub fn needs_both(m: &Model, s: &State) -> bool {
+    m.kind == Kind::Tws && (s.left.is_some() || s.right.is_some()) && !s.both_out()
+}
+
+pub fn show(ui: &mut Ui, c: &Conn, one_ear: bool, acts: &Acts) {
     let (m, s) = (c.model, &c.state);
-    pair(ui, "hero", |ui| identity(ui, c, acts), |ui| status(ui, c));
+    hero(ui, c, acts);
     if m.mic {
         crate::pages::mic::overview(ui, &s.mic, acts);
     } else {
-        settings(ui, m, s, acts);
+        settings(ui, m, s, one_ear, acts);
     }
 }
 
-pub fn settings(ui: &mut Ui, m: &Model, s: &State, acts: &Acts) {
+/// `one_ear` allows noise cancelling with a single earphone.
+pub fn settings(ui: &mut Ui, m: &Model, s: &State, one_ear: bool, acts: &Acts) {
     if let Some(n) = &m.noise {
         if !m.generic || s.noise.is_some() {
-            card(ui, |ui| noise(ui, m, n, s, acts));
+            card(ui, |ui| noise(ui, m, n, s, one_ear, acts));
         }
     }
-    let rows = switches(m, s);
-    if rows.is_empty() {
-        return;
-    }
-    if rows.len() == 1 {
-        card(ui, |ui| switch(ui, &rows[0], acts));
-        return;
-    }
-    let half = rows.len().div_ceil(2);
-    let column = |ui: &mut Ui, list: &[Switch]| {
-        for (i, r) in list.iter().enumerate() {
-            if i > 0 {
-                separator(ui);
+    let list = switches(m, s);
+    for two in list.chunks(2) {
+        let w = if two.len() == 1 {
+            ui.available_width()
+        } else {
+            ((ui.available_width() - GAP) / 2.0).floor()
+        };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for sw in two {
+                switch(ui, w, sw, m, s, acts);
             }
-            switch(ui, r, acts);
-        }
-    };
-    pair(ui, "switches", |ui| column(ui, &rows[..half]), |ui| column(ui, &rows[half..]));
+        });
+        ui.add_space(GAP - ui.spacing().item_spacing.y);
+    }
 }
 
-fn identity(ui: &mut Ui, c: &Conn, acts: &Acts) {
+fn hero(ui: &mut Ui, c: &Conn, acts: &Acts) {
     let p = palette();
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 176.0), Sense::hover());
-    art::device(ui.painter(), c.model.kind, r, p);
-    ui.add_space(4.0);
-    ui.vertical_centered(|ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(display_text(&c.name, 17.0, p.on_surface));
-        let via = c.via.unwrap_or(Via::Preview);
-        let sub = if via == Via::Preview {
-            "Pretend device, for looking around".to_owned()
-        } else if c.model.code.is_empty() {
-            format!("Connected over {}", via.label())
-        } else {
-            format!("{} · connected over {}", c.model.code, via.label())
-        };
-        ui.label(body_text(&sub, 11.8, p.on_surface_variant));
-        ui.add_space(8.0);
-        let label = if via == Via::Preview { "Close preview" } else { "Disconnect" };
-        if ui.add(m3_tonal_button(label, vec2(130.0, 32.0), true)).clicked() {
-            acts.push(Act::Disconnect);
+    let (m, s) = (c.model, &c.state);
+    card(ui, |ui| {
+        let (top, _) = ui.allocate_exact_size(vec2(ui.available_width(), 148.0), Sense::hover());
+        let split = top.left() + (top.width() * 0.42).min(300.0);
+        art::device(ui.painter(), m.kind, top.with_max_x(split), p);
+        let text = Rect::from_min_max(egui::pos2(split + 14.0, top.top() + 14.0), top.max);
+        let mut side = ui.new_child(UiBuilder::new().max_rect(text).layout(Layout::top_down(Align::Min)));
+        {
+            let ui = &mut side;
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.add(egui::Label::new(display_text(&c.name, 20.0, p.on_surface)).truncate());
+            let sub = if m.code.is_empty() || m.code == c.name { "Connected".to_owned() } else { m.code.clone() };
+            ui.add(egui::Label::new(body_text(&sub, 12.2, p.on_surface_variant)).truncate());
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                if let Some(v) = &s.firmware {
+                    pill_label(ui, &format!("Firmware {v}"));
+                }
+                if let (true, Some(v)) = (m.dongle, &s.dongle) {
+                    pill_label(ui, &format!("USB receiver {v}"));
+                }
+                if let (false, Some(codec)) = (m.dongle, s.codec) {
+                    pill_label(ui, codec.label());
+                }
+                pill_label(ui, c.via.map_or("Bluetooth", Via::label));
+            });
+            ui.add_space(8.0);
+            if ui.add(m3_tonal_button("Disconnect", vec2(112.0, 32.0), true)).clicked() {
+                acts.push(Act::Disconnect);
+            }
         }
+        ui.add_space(8.0);
+        batteries(ui, m, s, ui.available_width());
     });
 }
 
-fn status(ui: &mut Ui, c: &Conn) {
-    let (m, s) = (c.model, &c.state);
-    heading(ui, "Battery", "");
-    let cells: Vec<(&str, Option<Cell>)> = if m.mic {
+/// Battery tiles in one row of width `w`.
+pub fn batteries(ui: &mut Ui, m: &Model, s: &State, w: f32) {
+    let cells: Vec<(&str, &str, Option<Cell>, bool)> = if m.mic {
         let b = &s.mic.battery;
-        vec![("Receiver", b[0]), ("TX 1", b[1]), ("TX 2", b[2]), ("Dock", b[3])]
+        vec![
+            ("RX", "Receiver", b[0], false),
+            ("1", "Transmitter 1", b[1], false),
+            ("2", "Transmitter 2", b[2], false),
+            ("D", "Dock", b[3], false),
+        ]
     } else {
         m.battery
             .iter()
             .map(|slot| match slot {
-                Slot::L => ("Left", s.left),
-                Slot::R => ("Right", s.right),
-                Slot::C if m.kind == Kind::Tws => ("Case", s.case),
+                Slot::L => ("L", "Left", s.left, false),
+                Slot::R => ("R", "Right", s.right, false),
+                Slot::C if m.kind == Kind::Tws => ("C", "Case", s.case, s.has_case && s.case_old),
                 // Headphones and speakers report their own level in one of the slots.
-                Slot::C => ("Battery", s.case.or(s.left)),
+                Slot::C => ("", "Battery", s.case.or(s.left), false),
             })
             .collect()
     };
     let n = cells.len().max(1) as f32;
-    let w = (ui.available_width() / n).min(118.0).floor();
-    centered(ui, w * n, |ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        for (label, cell) in &cells {
-            gauge(
-                ui,
-                vec2(w, 100.0),
-                label,
-                cell.and_then(|c| c.percent),
-                cell.is_some_and(|c| c.charging),
-            );
+    let gap = 10.0;
+    let size = vec2(((w - gap * (n - 1.0)) / n).floor(), 62.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for (mark, label, cell, old) in cells {
+            let charging = cell.is_some_and(|c| c.charging) && !old;
+            let text = match (charging, old && cell.is_some()) {
+                _ if size.x < 140.0 => label.to_owned(),
+                (true, _) => format!("{label} · charging"),
+                (_, true) => format!("{label} · last known"),
+                _ => label.to_owned(),
+            };
+            let r = battery(ui, size, mark, &text, cell.and_then(|c| c.percent), charging, old);
+            if old {
+                r.on_hover_text("Put an earphone in the case to update its level");
+            }
         }
     });
-    if s.has_case && s.case_old {
-        let text = if s.case.is_some() {
-            "Last known case level. Put an earphone in the case to update it."
-        } else {
-            "Put an earphone in the case to see its level."
-        };
-        ui.vertical_centered(|ui| ui.label(body_text(text, 11.2, palette().on_surface_variant)));
-    } else {
-        ui.add_space(8.0);
-    }
-    separator(ui);
-    fact(ui, "Connection", c.via.map_or("–", Via::label));
-    separator(ui);
-    fact(ui, "Firmware", s.firmware.as_deref().unwrap_or("–"));
-    if let (Some(codec), false) = (s.codec, m.dongle) {
-        separator(ui);
-        fact(ui, "Audio codec", codec.label());
-    }
-    if m.dongle {
-        separator(ui);
-        fact(ui, "USB receiver firmware", s.dongle.as_deref().unwrap_or("–"));
-    }
 }
 
-fn noise(ui: &mut Ui, m: &Model, spec: &crate::model::NoiseSpec, s: &State, acts: &Acts) {
+fn noise(ui: &mut Ui, m: &Model, spec: &NoiseSpec, s: &State, one_ear: bool, acts: &Acts) {
     let p = palette();
-    heading(ui, "Noise control", "");
+    let blocked = !one_ear && needs_both(m, s);
+    let send = |cancels: bool, c: Cmd| {
+        if cancels && blocked {
+            acts.push(Act::Hint(BOTH.into()));
+        } else {
+            acts.send(c);
+        }
+    };
+    section(ui, Icon::Anc, "Noise control", "");
     let modes: Vec<(NoiseMode, Icon, &str)> = spec
         .modes
         .iter()
@@ -162,12 +177,13 @@ fn noise(ui: &mut Ui, m: &Model, spec: &crate::model::NoiseSpec, s: &State, acts
     let sel = modes.iter().position(|(n, ..)| Some(*n) == shown);
     if let Some(i) = tiles(ui, "noise", &items, sel) {
         if Some(modes[i].0) != s.noise {
-            acts.send(Cmd::Noise(modes[i].0));
+            send(matches!(modes[i].0, NoiseMode::Anc | NoiseMode::Wind), Cmd::Noise(modes[i].0));
         }
     }
     let levels = |have: &[u8], all: &[(u8, &'static str, &'static str); 3]| -> Vec<_> {
         all.iter().filter(|l| have.contains(&l.0)).copied().collect()
     };
+    let anc = shown == Some(NoiseMode::Anc);
     let (list, value, title) = match shown {
         Some(NoiseMode::Anc) => (levels(&spec.anc, &ANC), s.anc_level, "Strength"),
         Some(NoiseMode::Trans) => (levels(&spec.trans, &TRANS), s.trans_level, "Transparency level"),
@@ -175,22 +191,18 @@ fn noise(ui: &mut Ui, m: &Model, spec: &crate::model::NoiseSpec, s: &State, acts
     };
     if !list.is_empty() {
         ui.add_space(8.0);
-        ui.label(medium_text(title, 12.4, p.on_surface));
-        ui.add_space(2.0);
-        let names: Vec<&str> = list.iter().map(|l| l.1).collect();
         let sel = list.iter().position(|l| Some(l.0) == value);
-        if let Some(i) = choices(ui, ("level", title), &names, sel, list.len()) {
-            acts.send(if title == "Strength" {
-                Cmd::AncLevel(list[i].0)
-            } else {
-                Cmd::TransLevel(list[i].0)
-            });
-        }
-        if let Some(i) = sel {
-            ui.add_space(2.0);
-            ui.vertical_centered(|ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(medium_text(title, 12.6, p.on_surface));
+            if let Some(i) = sel {
                 ui.label(body_text(list[i].2, 11.6, p.on_surface_variant));
-            });
+            }
+        });
+        ui.add_space(4.0);
+        let names: Vec<&str> = list.iter().map(|l| l.1).collect();
+        if let Some(i) = choices(ui, ("level", title), &names, sel, list.len()) {
+            send(anc, if anc { Cmd::AncLevel(list[i].0) } else { Cmd::TransLevel(list[i].0) });
         }
     }
     let off = |raw: &Option<Vec<u8>>| match raw {
@@ -229,7 +241,7 @@ fn noise(ui: &mut Ui, m: &Model, spec: &crate::model::NoiseSpec, s: &State, acts
         separator(ui);
         let v = s.noise.map(|n| n == mode);
         if let Some(on) = toggle(ui, title, sub, v) {
-            if on && mode == NoiseMode::Extreme {
+            if on && mode == NoiseMode::Extreme && !blocked {
                 acts.ask(
                     title,
                     "Your device switches to its strongest noise reduction. The battery drains faster while it is on.".into(),
@@ -237,68 +249,46 @@ fn noise(ui: &mut Ui, m: &Model, spec: &crate::model::NoiseSpec, s: &State, acts
                     Cmd::Noise(mode),
                 );
             } else {
-                acts.send(if on { Cmd::Noise(mode) } else { off });
+                send(on, if on { Cmd::Noise(mode) } else { off });
             }
         }
     }
 }
 
 struct Switch {
+    icon: Icon,
     title: &'static str,
     sub: &'static str,
     value: Option<bool>,
     cmd: fn(bool) -> Cmd,
+    /// Only changes while both earphones are out of the case.
+    both: bool,
     /// Asked before the change, when it interrupts the sound.
     warn: Option<&'static str>,
 }
 
 fn switches(m: &Model, s: &State) -> Vec<Switch> {
     let coupled = m.codecs.contains(&Codec::Multi) || m.proto != Proto::V2;
+    let sw = |icon, title, sub, value, cmd| Switch { icon, title, sub, value, cmd, both: false, warn: None };
     let all = [
-        (m.game, Switch {
-            title: "Game mode",
-            sub: "Lower delay between picture and sound",
-            value: s.game,
-            cmd: Cmd::Game,
-            warn: None,
-        }),
+        (m.game, sw(Icon::Game, "Game mode", "Less delay between picture and sound", s.game, Cmd::Game)),
         (m.dual, Switch {
-            title: "Dual device connection",
-            sub: "Stay connected to two devices at once",
-            value: s.dual,
-            cmd: Cmd::Dual,
+            both: true,
             warn: coupled.then_some(
                 "The device restarts to change this. It reconnects on its own after a few seconds.",
             ),
+            ..sw(Icon::Dual, "Dual device", "Connects to two devices at once", s.dual, Cmd::Dual)
         }),
-        (m.in_ear, Switch {
-            title: "In-ear detection",
-            sub: "Pauses when you take an earphone out",
-            value: s.in_ear,
-            cmd: Cmd::InEar,
-            warn: None,
-        }),
-        (m.spatial_switch, Switch {
-            title: "Spatial audio",
-            sub: "Makes the sound feel wider",
-            value: s.spatial_switch,
-            cmd: Cmd::SpatialSwitch,
-            warn: None,
-        }),
-        (m.head_control, Switch {
-            title: "Head control",
-            sub: "Answer calls with a nod",
-            value: s.head_control,
-            cmd: Cmd::HeadControl,
-            warn: None,
-        }),
-        (m.hide_search, Switch {
-            title: "Hide from search",
-            sub: "Other devices can't find it while it is connected",
-            value: s.hide_search,
-            cmd: Cmd::HideSearch,
-            warn: None,
-        }),
+        (m.in_ear, sw(Icon::Ear, "In-ear detection", "Pauses when you take one out", s.in_ear, Cmd::InEar)),
+        (
+            m.spatial_switch,
+            sw(Icon::Spatial, "Spatial audio", "Makes the sound feel wider", s.spatial_switch, Cmd::SpatialSwitch),
+        ),
+        (m.head_control, sw(Icon::Nod, "Head control", "Answers calls with a nod", s.head_control, Cmd::HeadControl)),
+        (
+            m.hide_search,
+            sw(Icon::Hidden, "Hide from search", "Not visible while connected", s.hide_search, Cmd::HideSearch),
+        ),
     ];
     all.into_iter()
         .filter(|(have, sw)| *have && (!m.generic || sw.value.is_some()))
@@ -306,12 +296,12 @@ fn switches(m: &Model, s: &State) -> Vec<Switch> {
         .collect()
 }
 
-fn switch(ui: &mut Ui, r: &Switch, acts: &Acts) {
-    if let Some(v) = toggle(ui, r.title, r.sub, r.value) {
+fn switch(ui: &mut Ui, w: f32, r: &Switch, m: &Model, s: &State, acts: &Acts) {
+    if let Some(v) = switch_tile(ui, vec2(w, 70.0), r.icon, r.title, r.sub, r.value) {
         match r.warn {
+            _ if r.both && needs_both(m, s) => acts.push(Act::Hint(BOTH.into())),
             Some(w) => acts.ask(r.title, w.into(), "Continue", (r.cmd)(v)),
             None => acts.send((r.cmd)(v)),
         }
     }
 }
-

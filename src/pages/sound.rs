@@ -2,11 +2,13 @@
 
 use eframe::egui::{self, vec2, Ui};
 
-use crate::app::{Act, Acts, Draft};
+use super::device::{needs_both, BOTH};
+use crate::app::{Act, Acts, Dialog, Draft};
 use crate::config::{Config, EqPreset};
 use crate::model::Model;
 use crate::proto::*;
 use crate::state::State;
+use crate::ui::icons::Icon;
 use crate::ui::kit::*;
 use crate::ui::*;
 
@@ -68,7 +70,7 @@ pub fn show(
     if m.hearing.is_some_and(|v| s.at_least(v)) && seen(s.hearing.is_some()) {
         any = true;
         card(ui, |ui| {
-            heading(ui, "Hearing protection", "Keeps the volume below a level you choose");
+            section(ui, Icon::Shield, "Hearing protection", "Keeps the volume below a level you choose");
             let names = HEARING.map(|h| h.0);
             let sel = s.hearing.map(|v| v as usize);
             if let Some(i) = choices(ui, "hearing", &names, sel, 7) {
@@ -81,9 +83,13 @@ pub fn show(
     }
     if !any {
         card(ui, |ui| {
-            heading(ui, "Nothing to set here", "This model has no sound settings.");
+            section(ui, Icon::Sound, "Nothing to set here", "This model has no sound settings");
         });
     }
+}
+
+fn on_custom(current: Option<u8>) -> bool {
+    current == Some(eq::CUSTOM)
 }
 
 fn note(ui: &mut Ui, text: &str) {
@@ -98,7 +104,7 @@ fn part(ui: &mut Ui, which: Part, m: &Model, s: &State, acts: &Acts) {
     match which {
         Part::Bass => {
             let n = m.bass.unwrap_or(1);
-            heading(ui, "Bass boost", "Fuller bass at low volume");
+            section(ui, Icon::Sound, "Bass boost", "Fuller bass at low volume");
             let mut names: Vec<String> = (1..=n).map(|i| i.to_string()).collect();
             if n == 2 {
                 names = vec!["Standard".into(), "Boost".into()];
@@ -111,14 +117,14 @@ fn part(ui: &mut Ui, which: Part, m: &Model, s: &State, acts: &Acts) {
             }
         }
         Part::Gain => {
-            heading(ui, "Gain", "Base volume of the device");
+            section(ui, Icon::Volume, "Gain", "Base volume of the device");
             let sel = s.gain.map(|v| v as usize);
             if let Some(i) = choices(ui, "gain", &["Low", "Medium", "High"], sel, 3) {
                 acts.send(Cmd::Gain(i as u8));
             }
         }
         Part::Codec => {
-            heading(ui, "Audio codec", "The sound may pause while it changes");
+            section(ui, Icon::Codec, "Audio codec", "The sound may pause while it changes");
             let names: Vec<&str> = m.codecs.iter().map(|c| c.label()).collect();
             let sel = m.codecs.iter().position(|c| Some(*c) == s.codec);
             let cols = match names.len() {
@@ -127,11 +133,15 @@ fn part(ui: &mut Ui, which: Part, m: &Model, s: &State, acts: &Acts) {
                 n => n,
             };
             if let Some(i) = choices(ui, "codec", &names, sel, cols) {
-                acts.send(Cmd::Codec(m.codecs[i]));
+                if needs_both(m, s) {
+                    acts.push(Act::Hint(BOTH.into()));
+                } else if Some(m.codecs[i]) != s.codec {
+                    acts.send(Cmd::Codec(m.codecs[i]));
+                }
             }
         }
         Part::Spatial => {
-            heading(ui, "Spatial audio", "Places the sound around you");
+            section(ui, Icon::Spatial, "Spatial audio", "Places the sound around you");
             let sel = s.spatial.map(|v| v as usize);
             if let Some(i) = choices(ui, "spatial", &["Off", "Head tracking", "Fixed"], sel, 3) {
                 acts.send(Cmd::Spatial(i as u8));
@@ -149,8 +159,9 @@ fn part(ui: &mut Ui, which: Part, m: &Model, s: &State, acts: &Acts) {
             }
         }
         Part::Loudness => {
-            if let Some(v) = toggle(
+            if let Some(v) = section_switch(
                 ui,
+                Icon::Volume,
                 "Loudness compensation",
                 "Keeps bass and treble balanced at every volume",
                 s.dynamic_eq,
@@ -159,13 +170,18 @@ fn part(ui: &mut Ui, which: Part, m: &Model, s: &State, acts: &Acts) {
             }
         }
         Part::EarAdapt => {
-            if let Some(v) = toggle(
+            if let Some(v) = section_switch(
                 ui,
+                Icon::Ear,
                 "Ear adaptation",
                 "Assigns the left and right channel automatically",
                 s.ear_adaptive,
             ) {
-                acts.send(Cmd::EarAdaptive(v));
+                if needs_both(m, s) {
+                    acts.push(Act::Hint(BOTH.into()));
+                } else {
+                    acts.send(Cmd::EarAdaptive(v));
+                }
             }
         }
     }
@@ -179,10 +195,9 @@ fn eq_card(
     cfg: &mut Config,
     acts: &Acts,
 ) {
-    let p = palette();
     let spec = m.eq.as_ref().unwrap();
     let custom = spec.custom && s.at_least(spec.since);
-    heading(ui, "Equalizer", "");
+    section(ui, Icon::Sound, "Equalizer", "");
     let mut slots: Vec<(String, u8)> = spec
         .presets
         .iter()
@@ -201,6 +216,7 @@ fn eq_card(
         let cols = if slots.len() > 5 { slots.len().div_ceil(2) } else { slots.len() };
         if let Some(i) = choices(ui, "eq", &names, sel, cols) {
             match slots[i].1 {
+                eq::CUSTOM if on_custom(current) => {}
                 eq::CUSTOM => acts.push(Act::SendEq(bands)),
                 idx => {
                     draft.eq = None;
@@ -216,94 +232,104 @@ fn eq_card(
         return;
     }
     ui.add_space(10.0);
-    let on = current == Some(eq::CUSTOM);
+    let on = on_custom(current);
     if let Some(b) = equalizer(ui, &bands, &EQ_BANDS, EQ_LIMIT, on) {
         acts.push(Act::SendEq(b));
     }
-    if !on {
-        note(ui, "Drag a point to switch to your own curve");
-    }
+    note(ui, if on { "Drag the points to shape the sound" } else { "Drag a point to switch to your own curve" });
     ui.add_space(8.0);
     separator(ui);
-    ui.add_space(6.0);
-    row(ui, "My curves", "", 340.0, |ui| {
-            let name = draft.eq_name.trim().to_owned();
-            let known = cfg.eq_presets.iter().position(|x| x.name.eq_ignore_ascii_case(&name));
-            let ok = !name.is_empty() && on;
-            let label = if known.is_some() { "Replace" } else { "Save" };
-            if ui.add(m3_filled_button(label, vec2(84.0, 32.0), ok)).clicked() && ok {
-                match known {
-                    Some(i) => cfg.eq_presets[i].bands = bands,
-                    None => cfg.eq_presets.push(EqPreset { name: name.clone(), bands }),
-                }
-                draft.eq_name.clear();
-                acts.push(Act::SaveConfig);
-                acts.push(Act::Toast(format!("Saved {name}")));
-            }
-            let edit = egui::TextEdit::singleline(&mut draft.eq_name)
-                .hint_text("Name this curve")
-                .char_limit(24)
-                .font(font_regular(12.4))
-                .margin(egui::Margin::symmetric(12.0, 7.0))
-                .desired_width(150.0);
-            ui.add_enabled(on, edit);
-            if ui.add(m3_tonal_button("Flat", vec2(70.0, 32.0), true)).clicked() {
-                acts.push(Act::SendEq([0; 10]));
-            }
-    });
-    if cfg.eq_presets.is_empty() {
-        ui.label(body_text("Curves you save appear here.", 11.8, p.on_surface_variant));
-        return;
-    }
+    ui.add_space(8.0);
+    my_presets(ui, &bands, on, draft, cfg, acts);
+}
+
+/// Saved curves, and the name, reset, delete and save controls of the current one.
+fn my_presets(ui: &mut Ui, bands: &[i8; 10], on: bool, draft: &mut Draft, cfg: &mut Config, acts: &Acts) {
+    let p = palette();
+    draft.eq_edit = draft.eq_edit.filter(|i| *i < cfg.eq_presets.len());
+    ui.label(medium_text("Your presets", 12.6, p.on_surface));
     ui.add_space(4.0);
-    let mut remove = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         for (i, x) in cfg.eq_presets.iter().enumerate() {
-            let sel = on && x.bands == bands;
-            let resp = ui
-                .push_id(("mine", i), |ui| chip(ui, &x.name, sel))
-                .inner;
-            if resp.0 {
+            if chip(ui, ("mine", i), &x.name, draft.eq_edit == Some(i)) {
+                draft.eq_edit = Some(i);
+                draft.eq_name = x.name.clone();
                 acts.push(Act::SendEq(x.bands));
             }
-            if resp.1 {
-                remove = Some(i);
+        }
+        if chip(ui, "new", "+  New", draft.eq_edit.is_none()) {
+            draft.eq_edit = None;
+            draft.eq_name.clear();
+        }
+    });
+    ui.add_space(6.0);
+    let name = draft.eq_name.trim().to_owned();
+    let old = draft.eq_edit.map(|i| cfg.eq_presets[i].clone());
+    let changed = old.as_ref().is_none_or(|o| o.name != name || o.bands != *bands);
+    // Without a custom curve in use there is nothing to save yet.
+    let ready = !name.is_empty() && changed && (on || old.is_some());
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let edit = ui.add(text_field(&mut draft.eq_name, "Name this curve", 190.0));
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let save = ui.add(m3_filled_button("Save", vec2(80.0, 34.0), ready)).clicked();
+        if ready && (save || enter) {
+            let taken = cfg
+                .eq_presets
+                .iter()
+                .enumerate()
+                .any(|(i, x)| Some(i) != draft.eq_edit && x.name.eq_ignore_ascii_case(&name));
+            if taken {
+                acts.push(Act::Hint(format!("You already have a preset called {name}")));
+            } else {
+                let new = EqPreset { name: name.clone(), bands: *bands };
+                match draft.eq_edit {
+                    Some(i) => cfg.eq_presets[i] = new,
+                    None => {
+                        cfg.eq_presets.push(new);
+                        draft.eq_edit = Some(cfg.eq_presets.len() - 1);
+                    }
+                }
+                acts.push(Act::SaveConfig);
+                acts.push(Act::Toast(format!("Saved {name}")));
+            }
+        }
+        // Back to a flat curve, as in the vendor's app.
+        let curved = *bands != [0; 10];
+        if ui.add(m3_tonal_button("Reset", vec2(80.0, 34.0), curved)).clicked() {
+            acts.push(Act::SendEq([0; 10]));
+        }
+        if let (Some(i), Some(old)) = (draft.eq_edit, old) {
+            if ui.add(m3_tonal_button("Delete", vec2(80.0, 34.0), true)).clicked() {
+                acts.push(Act::Ask(Dialog {
+                    title: format!("Delete {}?", old.name),
+                    body: "This preset is removed from the app. It can't be undone.".into(),
+                    confirm: "Delete",
+                    danger: true,
+                    act: vec![Act::DeletePreset(i)],
+                }));
             }
         }
     });
-    if let Some(i) = remove {
-        cfg.eq_presets.remove(i);
-        acts.push(Act::SaveConfig);
-    }
 }
 
-/// Pill with a remove button: (picked, removed).
-fn chip(ui: &mut Ui, text: &str, on: bool) -> (bool, bool) {
-    use eframe::egui::{pos2, Align2, Rect, Rounding, Sense, Stroke};
+/// Selectable pill as wide as its text.
+fn chip(ui: &mut Ui, key: impl std::hash::Hash, text: &str, on: bool) -> bool {
+    use eframe::egui::{Color32, Rounding, Sense, Stroke};
     let p = palette();
-    let g = ui.painter().layout_no_wrap(text.to_owned(), font_medium(12.2), p.on_surface);
-    let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 46.0, 32.0), Sense::hover());
-    let x = Rect::from_min_max(pos2(r.right() - 30.0, r.top()), r.max);
-    let pick = ui.interact(r.with_max_x(x.left()), ui.id().with("pick"), Sense::click());
-    let del = ui.interact(x, ui.id().with("del"), Sense::click()).on_hover_text("Delete");
-    hand_on_hover(&pick);
-    hand_on_hover(&del);
-    let fill = if on { p.primary_container } else { p.surface_container_high };
-    let line = if on { p.primary } else { eframe::egui::Color32::TRANSPARENT };
-    ui.painter().rect(r, Rounding::same(16.0), fill, Stroke::new(1.2_f32, line));
     let fg = if on { p.on_primary_container } else { p.on_surface };
-    ui.painter().text(
-        pos2(r.left() + 14.0, r.center().y),
-        Align2::LEFT_CENTER,
-        text,
-        font_medium(12.2),
-        fg,
-    );
-    let c = pos2(x.center().x - 3.0, x.center().y);
-    let col = if del.hovered() { p.danger } else { p.on_surface_variant };
-    for d in [vec2(3.5, 3.5), vec2(3.5, -3.5)] {
-        ui.painter().line_segment([c - d, c + d], Stroke::new(1.6_f32, col));
-    }
-    (pick.clicked(), del.clicked())
+    let g = ui.painter().layout_no_wrap(text.to_owned(), font_medium(12.2), fg);
+    let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 28.0, 32.0), Sense::hover());
+    let resp = ui.interact(r, ui.id().with(key), Sense::click());
+    hand_on_hover(&resp);
+    let fill = match (on, resp.hovered()) {
+        (true, _) => p.primary_container,
+        (_, true) => p.surface_container_highest,
+        _ => p.surface_container_high,
+    };
+    let line = if on { p.primary } else { Color32::TRANSPARENT };
+    ui.painter().rect(r, Rounding::same(16.0), fill, Stroke::new(1.2_f32, line));
+    ui.painter().galley(r.center() - g.size() * 0.5, g, fg);
+    resp.clicked()
 }

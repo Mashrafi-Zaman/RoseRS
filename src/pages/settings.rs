@@ -1,61 +1,31 @@
-use eframe::egui::Ui;
+//! Options of the connected device that live in the app, and about.
 
-use crate::app::{Act, Acts};
+use eframe::egui::{self, vec2, Ui};
+
+use crate::app::{Act, Acts, Draft};
 use crate::config::Config;
-use crate::model::models;
+use crate::model::{Kind, Model};
+use crate::ui::icons::Icon;
 use crate::ui::kit::*;
+use crate::ui::*;
 
-pub fn show(ui: &mut Ui, cfg: &mut Config, acts: &Acts) {
-    card(ui, |ui| {
-        heading(ui, "Connection", "");
-        if let Some(v) = toggle(
-            ui,
-            "Connect automatically",
-            "Connects to your last device when it is on, and again after it drops out",
-            Some(cfg.auto_connect),
-        ) {
-            cfg.auto_connect = v;
-            acts.push(Act::SaveConfig);
-        }
-        separator(ui);
-        if let Some(v) = toggle(
-            ui,
-            "Low battery reminder",
-            "Shows a message and flashes the taskbar button at 20%",
-            Some(cfg.low_battery),
-        ) {
-            cfg.low_battery = v;
-            acts.push(Act::SaveConfig);
-        }
-        separator(ui);
-        let n = cfg.models.len();
-        let sub = match n {
-            0 => "You have not chosen a model by hand".to_owned(),
-            1 => "1 device uses a model you chose by hand".to_owned(),
-            n => format!("{n} devices use a model you chose by hand"),
-        };
-        row(ui, "Chosen models", &sub, 110.0, |ui| {
-            let b = crate::ui::m3_tonal_button("Reset", eframe::egui::vec2(90.0, 32.0), n > 0);
-            if ui.add_enabled(n > 0, b).clicked() {
-                cfg.models.clear();
-                acts.push(Act::SaveConfig);
-            }
-        });
+/// The connected device.
+pub struct Device<'a> {
+    pub model: &'static Model,
+    /// Bluetooth address, the key for everything stored about it.
+    pub key: String,
+    /// Its own Bluetooth name.
+    pub own_name: &'a str,
+}
+
+pub fn show(ui: &mut Ui, cfg: &mut Config, dev: Option<Device>, draft: &mut Draft, acts: &Acts) {
+    card(ui, |ui| match dev {
+        Some(d) => personal(ui, cfg, &d, draft, acts),
+        None => section(ui, Icon::Info, "Personalization", "Connect a device to change its name and alerts"),
     });
     card(ui, |ui| {
-        heading(ui, "About", "");
-        let count = models().iter().filter(|m| m.supported() && !m.generic).count() - 1;
+        section(ui, Icon::Info, "About", "");
         fact(ui, "Version", env!("CARGO_PKG_VERSION"));
-        separator(ui);
-        fact(ui, "Models built in", &count.to_string());
-        separator(ui);
-        row(
-            ui,
-            "Firmware updates",
-            "RoseRS shows the firmware version but does not install updates. Use the official ROSELINK app for that.",
-            4.0,
-            |_| {},
-        );
         separator(ui);
         row(
             ui,
@@ -65,4 +35,58 @@ pub fn show(ui: &mut Ui, cfg: &mut Config, acts: &Acts) {
             |_| {},
         );
     });
+}
+
+fn personal(ui: &mut Ui, cfg: &mut Config, d: &Device, draft: &mut Draft, acts: &Acts) {
+    section(ui, Icon::Device(d.model.kind), "Personalization", d.own_name);
+    row(ui, "Nickname", "How this app calls the device", 270.0, |ui| {
+        let now = cfg.names.get(&d.key).cloned().unwrap_or_else(|| d.own_name.to_owned());
+        let text = draft.nick.get_or_insert_with(|| now.clone());
+        let name = text.trim().to_owned();
+        let ready = !name.is_empty() && name != now;
+        let hit = ui.add(m3_filled_button("Save", vec2(74.0, 32.0), ready)).clicked();
+        let edit = ui.add(text_field(text, "Enter a nickname", 160.0));
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if ready && (hit || enter) {
+            if name == d.own_name {
+                cfg.names.remove(&d.key);
+            } else {
+                cfg.names.insert(d.key.clone(), name.clone());
+            }
+            draft.nick = None;
+            acts.push(Act::Renamed);
+        }
+    });
+    separator(ui);
+    if let Some(v) = toggle(
+        ui,
+        "Connection popup",
+        "Shows the battery level when the device connects",
+        Some(cfg.popup),
+    ) {
+        cfg.popup = v;
+        acts.push(Act::SaveConfig);
+    }
+    if d.model.kind == Kind::Tws && d.model.noise.as_ref().is_some_and(|n| n.modes.iter().any(|x| x == "anc")) {
+        separator(ui);
+        if let Some(v) = toggle(
+            ui,
+            "Allow single-earbud ANC",
+            "Noise cancelling normally needs both earphones out of the case",
+            Some(cfg.single_anc.contains(&d.key)),
+        ) {
+            if v {
+                cfg.single_anc.insert(d.key.clone());
+            } else {
+                cfg.single_anc.remove(&d.key);
+            }
+            acts.push(Act::SaveConfig);
+        }
+    }
+    if let Some(id) = &d.model.cmiit {
+        separator(ui);
+        fact(ui, "CMIIT ID", id);
+    }
+    separator(ui);
+    fact(ui, "MAC address", &d.key);
 }

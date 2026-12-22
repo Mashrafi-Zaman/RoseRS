@@ -1,4 +1,4 @@
-//! A pretend device, so every model's screens can be explored without the hardware.
+//! A pretend device for development builds and tests.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
@@ -9,8 +9,8 @@ use crate::model::{Codec, Model, Slot};
 use crate::proto::*;
 use crate::state::State;
 
-pub(super) fn run(model: &'static Model, rx: Receiver<Cmd>, out: &Out, stop: &AtomicBool) {
-    out.send(Msg::Open(Via::Preview));
+pub(super) fn run(model: &'static Model, rx: Receiver<Cmd>, out: &Out, stop: &AtomicBool) -> String {
+    out.send(Msg::Open(Via::Spp));
     std::thread::sleep(Duration::from_millis(80));
     for ev in initial(model) {
         out.send(Msg::Event(ev));
@@ -23,6 +23,7 @@ pub(super) fn run(model: &'static Model, rx: Receiver<Cmd>, out: &Out, stop: &At
             out.send(Msg::Event(ev));
         }
     }
+    String::new()
 }
 
 fn answer(cmd: &Cmd, model: &Model) -> Vec<Event> {
@@ -56,7 +57,7 @@ fn answer(cmd: &Cmd, model: &Model) -> Vec<Event> {
 
 pub(super) fn initial(m: &Model) -> Vec<Event> {
     let cell = |p: u8, slot: Slot| {
-        m.battery.contains(&slot).then_some(Cell { percent: Some(p), charging: slot == Slot::R })
+        m.battery.contains(&slot).then_some(Cell { percent: Some(p), charging: false })
     };
     let mut v = vec![Event::Firmware("600".into())];
     if !m.mic {

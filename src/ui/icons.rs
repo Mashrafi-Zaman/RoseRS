@@ -61,6 +61,21 @@ pub enum Icon {
     Trans,
     Bolt,
     Search,
+    Game,
+    Dual,
+    Ear,
+    Spatial,
+    Nod,
+    Hidden,
+    Find,
+    Voice,
+    Volume,
+    Shield,
+    Codec,
+    Clock,
+    Info,
+    Power,
+    Card,
 }
 
 /// Paints an icon centred on `c` in a box of `s` points. `bg` fills cut-outs.
@@ -165,6 +180,113 @@ pub fn paint(p: &Painter, icon: Icon, c: Pos2, s: f32, col: Color32, bg: Color32
         Icon::Search => {
             p.circle_stroke(at(-0.07, -0.07), s * 0.26, st);
             p.line_segment([at(0.13, 0.13), at(0.36, 0.36)], st);
+        }
+        Icon::Game => {
+            p.rect_filled(rect(-0.44, -0.22, 0.44, 0.26), Rounding::same(s * 0.22), col);
+            let cut = Stroke::new(s * 0.085, bg);
+            p.line_segment([at(-0.31, 0.02), at(-0.09, 0.02)], cut);
+            p.line_segment([at(-0.2, -0.09), at(-0.2, 0.13)], cut);
+            p.circle_filled(at(0.13, 0.08), s * 0.055, bg);
+            p.circle_filled(at(0.27, -0.05), s * 0.055, bg);
+        }
+        Icon::Dual => {
+            p.rect_stroke(rect(-0.42, -0.34, 0.2, 0.12), Rounding::same(s * 0.06), st);
+            p.line_segment([at(-0.3, 0.3), at(-0.02, 0.3)], st);
+            p.rect_filled(rect(0.1, -0.1, 0.42, 0.42), Rounding::same(s * 0.08), bg);
+            p.rect_stroke(rect(0.14, -0.06, 0.4, 0.38), Rounding::same(s * 0.06), st);
+        }
+        Icon::Ear => {
+            arc(p, at(0.0, -0.13), s * 0.27, PI * 0.95, TAU + 0.35, st);
+            p.add(Shape::line(
+                vec![at(0.25, -0.03), at(0.17, 0.12), at(0.08, 0.24), at(0.03, 0.36), at(-0.08, 0.42), at(-0.2, 0.36)],
+                st,
+            ));
+            arc(p, at(0.0, -0.13), s * 0.11, PI, TAU + PI * 0.5, st);
+        }
+        Icon::Spatial => {
+            p.circle_filled(c, s * 0.12, col);
+            p.circle_stroke(c, s * 0.26, st);
+            for m in [0.0f32, PI] {
+                arc(p, c, s * 0.42, m - 0.85, m + 0.85, st);
+            }
+        }
+        Icon::Nod => {
+            p.circle_stroke(at(-0.08, -0.06), s * 0.24, st);
+            arc(p, at(-0.08, 0.46), s * 0.26, PI * 1.12, PI * 1.88, st);
+            p.line_segment([at(0.34, -0.3), at(0.34, 0.3)], st);
+            for m in [-1.0f32, 1.0] {
+                p.add(Shape::line(vec![at(0.24, 0.2 * m), at(0.34, 0.31 * m), at(0.44, 0.2 * m)], st));
+            }
+        }
+        Icon::Hidden => {
+            for m in [0.0f32, PI] {
+                arc(p, at(0.0, if m == 0.0 { -0.24 } else { 0.24 }), s * 0.48, m + 0.55, m + PI - 0.55, st);
+            }
+            p.circle_filled(c, s * 0.12, col);
+            p.line_segment([at(-0.29, -0.38), at(0.37, 0.28)], Stroke::new(st.width * 2.6, bg));
+            p.line_segment([at(-0.33, -0.33), at(0.33, 0.33)], st);
+        }
+        Icon::Find => {
+            p.circle_filled(c, s * 0.11, col);
+            p.circle_stroke(c, s * 0.29, st);
+            for i in 0..4 {
+                let a = PI / 2.0 * i as f32;
+                let q = |k: f32| at(a.cos() * k, a.sin() * k);
+                p.line_segment([q(0.29), q(0.45)], st);
+            }
+        }
+        Icon::Voice => {
+            p.rect_filled(rect(-0.4, -0.36, 0.4, 0.2), Rounding::same(s * 0.14), col);
+            let tail = vec![at(-0.22, 0.12), at(0.06, 0.12), at(-0.22, 0.42)];
+            p.add(Shape::convex_polygon(tail, col, Stroke::NONE));
+            for x in [-0.18, 0.0, 0.18] {
+                p.circle_filled(at(x, -0.08), s * 0.05, bg);
+            }
+        }
+        Icon::Volume => {
+            p.rect_filled(rect(-0.4, -0.13, -0.16, 0.13), Rounding::same(s * 0.03), col);
+            let cone = vec![at(-0.24, -0.1), at(0.02, -0.32), at(0.02, 0.32), at(-0.24, 0.1)];
+            p.add(Shape::convex_polygon(cone, col, Stroke::NONE));
+            for r in [0.18, 0.34] {
+                arc(p, at(0.04, 0.0), s * r, -0.75, 0.75, st);
+            }
+        }
+        Icon::Shield => {
+            let edge = vec![
+                at(0.0, -0.42), at(0.33, -0.3), at(0.33, 0.02), at(0.24, 0.22), at(0.0, 0.42),
+                at(-0.24, 0.22), at(-0.33, 0.02), at(-0.33, -0.3),
+            ];
+            p.add(Shape::closed_line(edge, st));
+            p.add(Shape::line(vec![at(-0.13, 0.0), at(-0.03, 0.11), at(0.15, -0.12)], st));
+        }
+        Icon::Codec => {
+            let wave: Vec<Pos2> = (0..=28)
+                .map(|i| {
+                    let x = i as f32 / 28.0;
+                    let y = (x * TAU * 1.5).sin() * 0.3 * (x * PI).sin().powf(0.5);
+                    at(-0.43 + 0.86 * x, y)
+                })
+                .collect();
+            p.add(Shape::line(wave, st));
+        }
+        Icon::Clock => {
+            p.circle_stroke(c, s * 0.38, st);
+            p.add(Shape::line(vec![at(0.0, -0.2), at(0.0, 0.02), at(0.15, 0.11)], st));
+        }
+        Icon::Info => {
+            p.circle_stroke(c, s * 0.38, st);
+            p.circle_filled(at(0.0, -0.17), s * 0.05, col);
+            p.line_segment([at(0.0, -0.02), at(0.0, 0.19)], st);
+        }
+        Icon::Power => {
+            arc(p, at(0.0, 0.04), s * 0.34, -PI * 0.3, PI * 1.3, st);
+            p.line_segment([at(0.0, -0.42), at(0.0, -0.02)], st);
+        }
+        Icon::Card => {
+            p.rect_stroke(rect(-0.28, -0.4, 0.28, 0.4), Rounding::same(s * 0.08), st);
+            for x in [-0.12, 0.0, 0.12] {
+                p.line_segment([at(x, -0.26), at(x, -0.12)], st);
+            }
         }
     }
 }

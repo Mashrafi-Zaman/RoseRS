@@ -1,6 +1,6 @@
 //! Settings kept between runs, in `%APPDATA%\RoseRS\config.json`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -14,7 +14,7 @@ pub enum ThemeMode {
     System,
 }
 
-/// The device to connect to again.
+/// A device the user added.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Saved {
     pub model: String,
@@ -25,21 +25,36 @@ pub struct Saved {
     pub ble_mac: Option<u64>,
 }
 
+impl Saved {
+    /// The address everything about the device is stored under.
+    pub fn key(&self) -> String {
+        self.bt_mac.or(self.ble_mac).map(crate::link::mac_text).unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EqPreset {
     pub name: String,
     pub bands: [i8; 10],
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub theme_mode: ThemeMode,
-    pub auto_connect: bool,
-    pub low_battery: bool,
-    pub last: Option<Saved>,
-    /// Model chosen by hand, per Bluetooth address.
-    pub models: BTreeMap<String, String>,
+    /// Message with the battery level when a device connects.
+    pub popup: bool,
+    /// Devices that may use noise cancelling with one earphone.
+    pub single_anc: BTreeSet<String>,
+    /// Names given by the user, per Bluetooth address.
+    pub names: BTreeMap<String, String>,
+    /// Window size in points.
+    pub window: Option<[f32; 2]>,
+    /// Added devices, the last used one first.
+    pub devices: Vec<Saved>,
+    /// Where version 1.0.0 kept its only device.
+    #[serde(skip_serializing)]
+    last: Option<Saved>,
     pub eq_presets: Vec<EqPreset>,
     /// Last measured charging case level, per Bluetooth address.
     pub cases: BTreeMap<String, u8>,
@@ -49,10 +64,12 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             theme_mode: ThemeMode::System,
-            auto_connect: true,
-            low_battery: true,
+            popup: true,
+            single_anc: BTreeSet::new(),
+            names: BTreeMap::new(),
+            window: None,
+            devices: Vec::new(),
             last: None,
-            models: BTreeMap::new(),
             eq_presets: Vec::new(),
             cases: BTreeMap::new(),
         }
@@ -69,7 +86,31 @@ impl Config {
         let read = |p: &PathBuf| {
             serde_json::from_slice::<Config>(&std::fs::read(p).ok()?).ok()
         };
-        read(&p).or_else(|| read(&p.with_extension("backup.json"))).unwrap_or_default()
+        read(&p)
+            .or_else(|| read(&p.with_extension("backup.json")))
+            .unwrap_or_default()
+            .migrate()
+    }
+
+    fn migrate(mut self) -> Config {
+        if self.devices.is_empty() {
+            self.devices.extend(self.last.take());
+        }
+        self
+    }
+
+    /// Puts a device first in the list of added ones.
+    pub fn remember(&mut self, d: &Saved) {
+        self.devices.retain(|x| x.key() != d.key());
+        self.devices.insert(0, d.clone());
+    }
+
+    /// Deletes a device and everything stored about it.
+    pub fn forget(&mut self, key: &str) {
+        self.devices.retain(|x| x.key() != key);
+        self.names.remove(key);
+        self.cases.remove(key);
+        self.single_anc.remove(key);
     }
 
     pub fn save(&self) {
@@ -96,8 +137,22 @@ mod tests {
 
     #[test]
     fn partial_files_keep_defaults() {
-        let c: Config = serde_json::from_str(r#"{"theme_mode":"Dark"}"#).unwrap();
+        let c: Config = serde_json::from_str(r#"{"theme_mode":"Dark","auto_connect":true}"#).unwrap();
         assert_eq!(c.theme_mode, ThemeMode::Dark);
-        assert!(c.auto_connect && c.low_battery && c.last.is_none());
+        assert!(c.popup && c.devices.is_empty());
+    }
+
+    #[test]
+    fn device_list() {
+        let old = r#"{"last":{"model":"MOKA","name":"A","bt_mac":1}}"#;
+        let mut c = serde_json::from_str::<Config>(old).unwrap().migrate();
+        assert_eq!(c.devices.len(), 1);
+        let b = Saved { model: "ASTROX".into(), name: "B".into(), bt_mac: Some(2), ble_mac: None };
+        c.remember(&b);
+        c.remember(&c.devices[1].clone());
+        assert_eq!(c.devices.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["A", "B"]);
+        c.names.insert(b.key(), "Mine".into());
+        c.forget(&b.key());
+        assert!(c.devices.len() == 1 && c.names.is_empty());
     }
 }

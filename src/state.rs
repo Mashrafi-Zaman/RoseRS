@@ -104,6 +104,11 @@ pub fn key_value(list: &[(u8, u8, u8)], side: u8, key: u8) -> Option<u8> {
 }
 
 impl State {
+    /// Both earphones are connected and out of the case. Some settings need that.
+    pub fn both_out(&self) -> bool {
+        [self.left, self.right].iter().all(|c| c.is_some_and(|c| !c.charging))
+    }
+
     pub fn version(&self) -> Option<u32> {
         self.firmware.as_ref()?.parse().ok()
     }
@@ -228,7 +233,7 @@ impl State {
     }
 
     /// Reports that would follow a command the device accepts. Used to update the
-    /// screen right away, and by the preview device.
+    /// screen right away, and by the sample device.
     pub fn expected(cmd: &Cmd, model: &Model) -> Vec<Event> {
         let coupled = model.codecs.contains(&Codec::Multi);
         match cmd.clone() {

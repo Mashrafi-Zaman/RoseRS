@@ -27,8 +27,9 @@ mod imp {
         s.encode_utf16().chain(Some(0)).collect()
     }
 
+    /// Our window: winit's class name keeps a folder called RoseRS from matching.
     fn window() -> Option<HWND> {
-        let h = unsafe { FindWindowW(ptr::null(), wide(TITLE).as_ptr()) };
+        let h = unsafe { FindWindowW(wide("Window Class").as_ptr(), wide(TITLE).as_ptr()) };
         (!h.is_null()).then_some(h)
     }
 

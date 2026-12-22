@@ -2,7 +2,7 @@
 
 use std::f32::consts::{PI, TAU};
 
-use eframe::egui::{pos2, vec2, Color32, Painter, Pos2, Rect, Rounding, Shape, Stroke};
+use eframe::egui::{pos2, vec2, Color32, Mesh, Painter, Pos2, Rect, Rounding, Shape, Stroke};
 
 use eframe::egui::epaint::EllipseShape;
 
@@ -19,13 +19,24 @@ pub fn device(p: &Painter, kind: Kind, r: Rect, pal: Palette) {
     let edge = Stroke::new(1.0_f32, if pal.is_dark { tone(0.18) } else { shade(0.22) });
     let at = |x: f32, y: f32| pos2(c.x + x, c.y + y);
     // Soft glow behind the device.
-    for (k, t) in [(96.0, 0.05), (78.0, 0.09), (58.0, 0.13)] {
-        p.add(Shape::Ellipse(EllipseShape::filled(
-            at(0.0, 4.0),
-            vec2(k * 1.2, k * 0.7),
-            color_lerp(pal.surface_container, pal.primary, t),
-        )));
+    let mut glow = Mesh::default();
+    let (rx, ry) = (r.width() * 0.5, r.height() * 0.5);
+    glow.colored_vertex(at(0.0, 0.0), color_lerp(pal.surface_container, pal.primary, 0.26));
+    for i in 0..48u32 {
+        let a = TAU * i as f32 / 48.0;
+        // Two rings, so the light falls off softly.
+        for (k, t) in [(0.55, 0.11), (1.0, 0.0)] {
+            glow.colored_vertex(
+                at(a.cos() * rx * k, a.sin() * ry * k),
+                color_lerp(pal.surface_container, pal.primary, t),
+            );
+        }
+        let (n, m) = (1 + i * 2, 1 + (i + 1) % 48 * 2);
+        glow.add_triangle(0, n, m);
+        glow.add_triangle(n, n + 1, m);
+        glow.add_triangle(m, n + 1, m + 1);
     }
+    p.add(Shape::mesh(glow));
     let dark_part = shade(if pal.is_dark { 0.62 } else { 0.5 });
     match kind {
         Kind::Tws => {

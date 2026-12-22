@@ -79,6 +79,104 @@ pub fn heading(ui: &mut Ui, title: &str, sub: &str) {
     ui.add_space(8.0);
 }
 
+/// Card heading with an icon.
+pub fn section(ui: &mut Ui, icon: Icon, title: &str, sub: &str) {
+    section_beside(ui, icon, title, sub, 0.0);
+}
+
+/// Leaves `keep` points free on the right.
+fn section_beside(ui: &mut Ui, icon: Icon, title: &str, sub: &str, keep: f32) {
+    let p = palette();
+    let w = ui.available_width() - keep;
+    let t = ui.painter().layout(title.to_owned(), font_bold(14.5), p.on_surface, w - 46.0);
+    let s = (!sub.is_empty())
+        .then(|| ui.painter().layout(sub.to_owned(), font_regular(11.8), p.on_surface_variant, w - 46.0));
+    let th = t.size().y + s.as_ref().map_or(0.0, |s| s.size().y + 2.0);
+    let (r, _) = ui.allocate_exact_size(vec2(w, th.max(34.0)), Sense::hover());
+    chip_icon(ui, icon, pos2(r.left() + 17.0, r.center().y), 34.0, p.primary, 0.13);
+    let y = r.center().y - th / 2.0;
+    let ty = t.size().y;
+    ui.painter().galley(pos2(r.left() + 46.0, y), t, p.on_surface);
+    if let Some(s) = s {
+        ui.painter().galley(pos2(r.left() + 46.0, y + ty + 2.0), s, p.on_surface_variant);
+    }
+    ui.add_space(8.0);
+}
+
+/// Card heading with a switch for the whole card.
+pub fn section_switch(ui: &mut Ui, icon: Icon, title: &str, sub: &str, value: Option<bool>) -> Option<bool> {
+    let top = ui.cursor().min;
+    let right = ui.max_rect().right();
+    section_beside(ui, icon, title, sub, 62.0);
+    let r = Rect::from_center_size(pos2(right - 26.0, top.y + 17.0), vec2(50.0, 28.0));
+    let mut v = value.unwrap_or(false);
+    let b = egui::UiBuilder::new().id_salt(("head", title)).max_rect(r).layout(Layout::left_to_right(Align::Center));
+    m3_switch(&mut ui.new_child(b), &mut v).then_some(v)
+}
+
+/// Icon on a tinted rounded square. `t` is the strength of the tint.
+pub fn chip_icon(ui: &Ui, icon: Icon, c: Pos2, size: f32, col: Color32, t: f32) {
+    let p = palette();
+    let fill = color_lerp(p.surface_container, col, t);
+    let r = Rect::from_center_size(c, Vec2::splat(size));
+    ui.painter().rect_filled(r, Rounding::same(size * 0.32), fill);
+    paint(ui.painter(), icon, c, size * 0.55, col, fill);
+}
+
+/// A card that is one large switch. Returns the new value when clicked.
+pub fn switch_tile(
+    ui: &mut Ui,
+    size: Vec2,
+    icon: Icon,
+    title: &str,
+    sub: &str,
+    value: Option<bool>,
+) -> Option<bool> {
+    let p = palette();
+    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+    let resp = ui.interact(r, ui.id().with(("tile", title)), Sense::click());
+    hand_on_hover(&resp);
+    let on = value == Some(true);
+    let t = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.16);
+    let h = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
+    let line = color_lerp(p.outline_variant, p.primary, (t * 0.55).max(h * 0.4));
+    let base = color_lerp(p.surface_container, p.primary, 0.07 * t);
+    let b = m3_card_frame(0.0);
+    ui.painter().add(b.shadow.as_shape(r, b.rounding));
+    ui.painter().rect(r, b.rounding, base, Stroke::new(1.0_f32, line));
+    chip_icon(
+        ui,
+        icon,
+        pos2(r.left() + 34.0, r.center().y),
+        38.0,
+        color_lerp(p.on_surface_variant, p.primary, t),
+        0.10 + 0.08 * t,
+    );
+    let (x0, x1) = (r.left() + 64.0, r.right() - 74.0);
+    let g = ui.painter().layout(title.to_owned(), font_medium(13.0), p.on_surface, x1 - x0);
+    let s = ui.painter().layout(sub.to_owned(), font_regular(11.4), p.on_surface_variant, x1 - x0);
+    let y = r.center().y - (g.size().y + s.size().y + 2.0) / 2.0;
+    let sy = y + g.size().y + 2.0;
+    ui.painter().galley(pos2(x0, y), g, p.on_surface);
+    ui.painter().galley(pos2(x0, sy), s, p.on_surface_variant);
+    let sw = Rect::from_center_size(pos2(r.right() - 39.0, r.center().y), vec2(50.0, 28.0));
+    let mut v = on;
+    let mut child = ui.new_child(
+        egui::UiBuilder::new().id_salt(("switch", title)).max_rect(sw).layout(Layout::left_to_right(Align::Center)),
+    );
+    let hit = m3_switch(&mut child, &mut v) || resp.clicked();
+    hit.then_some(!on)
+}
+
+/// Rounded label for a short fact.
+pub fn pill_label(ui: &mut Ui, text: &str) {
+    let p = palette();
+    let g = ui.painter().layout_no_wrap(text.to_owned(), font_medium(11.4), p.on_surface_variant);
+    let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 20.0, 24.0), Sense::hover());
+    ui.painter().rect_filled(r, Rounding::same(12.0), p.surface_container_high);
+    ui.painter().galley(r.center() - g.size() * 0.5, g, p.on_surface_variant);
+}
+
 /// Title and explanation on the left, a control of width `cw` on the right.
 pub fn row<R>(ui: &mut Ui, title: &str, sub: &str, cw: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     let p = palette();
@@ -122,7 +220,54 @@ pub fn toggle(ui: &mut Ui, title: &str, sub: &str, value: Option<bool>) -> Optio
     })
 }
 
-/// Equal-width pills in rows of `cols`. Returns the clicked index.
+/// One row of joined segments with a sliding highlight.
+fn segments<S: AsRef<str>>(ui: &mut Ui, id: egui::Id, labels: &[S], selected: Option<usize>) -> Option<usize> {
+    let p = palette();
+    let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+    ui.painter().rect_filled(track, Rounding::same(19.0), p.surface_container_high);
+    let inner = track.shrink(3.0);
+    let w = inner.width() / labels.len().max(1) as f32;
+    let seg = |i: f32| Rect::from_min_size(pos2(inner.left() + w * i, inner.top()), vec2(w, inner.height()));
+    let show = ui.ctx().animate_bool_with_time(id.with("show"), selected.is_some(), 0.14);
+    let spot = ui.data(|d| d.get_temp::<usize>(id.with("spot")));
+    if let Some(i) = selected {
+        ui.data_mut(|d| d.insert_temp(id.with("spot"), i));
+    }
+    if let Some(i) = selected.or(spot) {
+        // Slides between segments, but appears in place.
+        let time = if spot.is_none() { 0.0 } else { 0.16 };
+        let x = ui.ctx().animate_value_with_time(id.with("x"), i as f32, time);
+        if show > 0.01 {
+            ui.painter().rect(
+                seg(x),
+                Rounding::same(16.0),
+                color_lerp(p.surface_container_high, p.primary_container, show),
+                Stroke::new(1.2_f32, color_lerp(p.surface_container_high, p.primary, show)),
+            );
+        }
+    }
+    let mut hit = None;
+    for (i, label) in labels.iter().enumerate() {
+        let r = seg(i as f32);
+        let resp = ui.interact(r, id.with(i), Sense::click());
+        hand_on_hover(&resp);
+        let on = selected == Some(i);
+        let t = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.14);
+        let h = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered() && !on, 0.10);
+        if h > 0.01 {
+            let f = color_lerp(p.surface_container_high, p.surface_container_highest, h * 0.7);
+            ui.painter().rect_filled(r, Rounding::same(16.0), f);
+        }
+        text_in(ui, r.shrink2(vec2(6.0, 0.0)), label.as_ref(), font_medium(12.3),
+            color_lerp(p.on_surface_variant, p.on_primary_container, t.max(h * 0.4)));
+        if resp.clicked() {
+            hit = Some(i);
+        }
+    }
+    hit
+}
+
+/// Equal-width choices: one joined row, or pills in rows of `cols`. Returns the clicked index.
 pub fn choices<S: AsRef<str>>(
     ui: &mut Ui,
     key: impl Hash,
@@ -132,6 +277,10 @@ pub fn choices<S: AsRef<str>>(
 ) -> Option<usize> {
     let p = palette();
     let cols = cols.clamp(1, labels.len().max(1));
+    if cols == labels.len() && cols > 1 {
+        let id = ui.id().with(key);
+        return segments(ui, id, labels, selected);
+    }
     let gap = 8.0;
     let w = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).floor();
     let id = ui.id().with(key);
@@ -235,45 +384,48 @@ pub fn tiles(
     hit
 }
 
-/// Ring gauge with a label under it.
-pub fn gauge(ui: &mut Ui, size: Vec2, label: &str, percent: Option<u8>, charging: bool) {
+/// Battery level: a ring with a mark, the number and a label.
+pub fn battery(ui: &mut Ui, size: Vec2, mark: &str, label: &str, percent: Option<u8>, charging: bool, old: bool) -> egui::Response {
     let p = palette();
-    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
-    let radius = ((size.y - 22.0).min(size.x) / 2.0 - 5.0).min(36.0);
-    let c = pos2(r.center().x, r.top() + radius + 5.0);
+    let (r, resp) = ui.allocate_exact_size(size, Sense::hover());
+    let bg = color_lerp(p.surface_container, p.surface_container_high, 0.6);
+    ui.painter().rect_filled(r, Rounding::same(16.0), bg);
     let painter = ui.painter();
-    let (from, sweep) = (PI * 0.75, PI * 1.5);
-    let cap = |a: f32, col: Color32| {
-        painter.circle_filled(pos2(c.x + a.cos() * radius, c.y + a.sin() * radius), 3.5, col);
-    };
-    arc(painter, c, radius, from, from + sweep, Stroke::new(7.0_f32, p.surface_container_highest));
-    cap(from, p.surface_container_highest);
-    cap(from + sweep, p.surface_container_highest);
+    let radius = 19.0;
+    let c = pos2(r.left() + 14.0 + radius, r.center().y);
     let target = percent.unwrap_or(0) as f32 / 100.0;
-    let v = ui.ctx().animate_value_with_time(ui.id().with(("gauge", label)), target, 0.4);
+    let v = ui.ctx().animate_value_with_time(resp.id.with("level"), target, 0.4);
     let col = match percent {
+        _ if old => p.outline,
         Some(x) if x <= 15 && !charging => p.danger,
         Some(x) if x <= 30 && !charging => p.warning,
         _ => p.success,
     };
+    painter.circle_stroke(c, radius, Stroke::new(4.5_f32, p.surface_container_highest));
     if percent.is_some() && v > 0.005 {
-        arc(painter, c, radius, from, from + sweep * v, Stroke::new(7.0_f32, col));
-        cap(from, col);
-        cap(from + sweep * v, col);
+        let from = -PI / 2.0;
+        arc(painter, c, radius, from, from + PI * 2.0 * v, Stroke::new(4.5_f32, col));
+        for a in [from, from + PI * 2.0 * v] {
+            painter.circle_filled(pos2(c.x + a.cos() * radius, c.y + a.sin() * radius), 2.25, col);
+        }
     }
-    let text = percent.map_or("–".to_owned(), |x| format!("{x}%"));
-    let fg = if percent.is_some() { p.on_surface } else { p.on_surface_variant };
-    painter.text(c, Align2::CENTER_CENTER, text, font_bold(15.0), fg);
     if charging {
-        paint(painter, Icon::Bolt, pos2(c.x, c.y + radius * 0.72), 13.0, col, p.surface_container);
+        paint(painter, Icon::Bolt, c, 19.0, col, bg);
+    } else {
+        painter.text(c, Align2::CENTER_CENTER, mark, font_bold(12.0), p.on_surface_variant);
     }
-    painter.text(
-        pos2(c.x, c.y + radius + 12.0),
-        Align2::CENTER_CENTER,
-        label,
-        font_medium(11.8),
-        p.on_surface_variant,
+    let x = c.x + radius + 12.0;
+    let fg = if percent.is_some() && !old { p.on_surface } else { p.on_surface_variant };
+    let text = percent.map_or("–".to_owned(), |x| format!("{x}%"));
+    painter.text(pos2(x, r.center().y - 8.0), Align2::LEFT_CENTER, text, font_bold(17.0), fg);
+    let mut job = egui::text::LayoutJob::single_section(
+        label.to_owned(),
+        egui::TextFormat::simple(font_regular(11.4), p.on_surface_variant),
     );
+    job.wrap = egui::text::TextWrapping::truncate_at_width((r.right() - 8.0 - x).max(10.0));
+    let g = painter.layout_job(job);
+    painter.galley(pos2(x, r.center().y + 4.0), g, p.on_surface_variant);
+    resp
 }
 
 /// Drop-down button. Returns the index picked.
@@ -363,6 +515,16 @@ pub fn dropdown<S: AsRef<str>>(
     hit
 }
 
+/// Text box in the app's style.
+pub fn text_field<'a>(text: &'a mut String, hint: &str, width: f32) -> egui::TextEdit<'a> {
+    egui::TextEdit::singleline(text)
+        .hint_text(body_text(hint, 12.6, palette().outline))
+        .char_limit(24)
+        .font(font_regular(12.6))
+        .margin(egui::Margin::symmetric(12.0, 8.0))
+        .desired_width(width)
+}
+
 /// Slider with evenly spaced stops. Returns the new stop when it changes.
 pub fn steps(ui: &mut Ui, key: impl Hash, value: Option<u8>, max: u8) -> Option<u8> {
     let p = palette();
@@ -393,13 +555,6 @@ pub fn fact(ui: &mut Ui, label: &str, value: &str) {
     let p = palette();
     row(ui, label, "", 170.0, |ui| {
         ui.label(mono_text(value, 12.0, p.on_surface));
-    });
-}
-
-pub fn centered(ui: &mut Ui, w: f32, add: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
-        add(ui);
     });
 }
 

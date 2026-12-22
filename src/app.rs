@@ -12,7 +12,7 @@ use eframe::egui::{
 use crate::config::{Config, Saved};
 use crate::link::{mac_text, Found, Link, Msg, ScanHandle, Target, Via, Waker};
 use crate::model::{by_id, Kind, Model, Slot};
-use crate::pages;
+use crate::pages::{self, connect::Pane};
 use crate::proto::{Ack, Cell, Cmd, Event, MicCmd, MicEvent};
 use crate::state::State;
 use crate::system::flash_window;
@@ -37,7 +37,16 @@ pub struct Conn {
     pub saved: Saved,
     pub via: Option<Via>,
     pub state: State,
-    preview: bool,
+    /// A pretend device of a development build.
+    sample: bool,
+    /// Bluetooth address, the key for everything stored about the device.
+    pub key: String,
+    /// Its own Bluetooth name.
+    own_name: String,
+    /// The connection popup was shown.
+    greeted: bool,
+    /// The user asked for this connection, so a failure is explained.
+    asked: bool,
     /// Sequence numbers of recent user commands, to match rejections.
     sent: Vec<u8>,
     warned: bool,
@@ -51,6 +60,13 @@ pub struct Dialog {
     pub act: Vec<Act>,
 }
 
+impl Dialog {
+    /// Only something to read.
+    fn tell(title: String, body: String) -> Dialog {
+        Dialog { title, body, confirm: "OK", danger: false, act: Vec::new() }
+    }
+}
+
 /// What a page asks the app to do.
 pub enum Act {
     Send(Cmd),
@@ -58,10 +74,22 @@ pub enum Act {
     SendEq([i8; 10]),
     Ask(Dialog),
     Connect(Found, &'static Model),
-    Preview(&'static Model),
+    /// Connect to an added device, by its address.
+    Reconnect(String),
+    /// Delete an added device.
+    Remove(String),
+    Pane(Pane),
+    Rescan,
+    /// Show a text with an OK button.
+    Tell(String, String),
     Disconnect,
     SaveConfig,
+    /// The nickname changed.
+    Renamed,
+    DeletePreset(usize),
     Toast(String),
+    /// Explains why something can't be done now.
+    Hint(String),
 }
 
 /// Collects actions while a page is drawn.
@@ -94,7 +122,11 @@ impl Acts {
 pub struct Draft {
     pub eq: Option<[i8; 10]>,
     pub eq_name: String,
-    pub preview: Option<usize>,
+    /// Preset being edited.
+    pub eq_edit: Option<usize>,
+    pub nick: Option<String>,
+    /// When the timecode was last reset.
+    pub timecode: Option<Instant>,
     pub testing: Option<Instant>,
 }
 
@@ -103,21 +135,23 @@ pub struct RoseApp {
     scan: ScanHandle,
     wake: Waker,
     page: Page,
+    pane: Pane,
     conn: Option<Conn>,
     /// Set after the user disconnects, so the app does not reconnect on its own.
     paused: bool,
     next_try: Instant,
-    last_error: Option<String>,
     draft: Draft,
     eq_due: Option<(Instant, [i8; 10])>,
     dialog: Option<Dialog>,
+    /// The connection popup and when it appeared.
+    popup: Option<Instant>,
     toasts: ToastManager,
     logo: TextureHandle,
     titlebar_dark: Option<bool>,
 }
 
 impl RoseApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, config: Config, preview: Option<&'static Model>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, config: Config) -> Self {
         install_fonts(&cc.egui_ctx);
         sync_theme(&cc.egui_ctx, config.theme_mode);
         let ctx = cc.egui_ctx.clone();
@@ -127,42 +161,35 @@ impl RoseApp {
             egui::ColorImage::from_rgba_unmultiplied([128, 128], crate::ICON),
             egui::TextureOptions::LINEAR,
         );
-        let mut app = Self {
+        Self {
             scan: ScanHandle::start(wake.clone()),
             wake,
             page: Page::Device,
+            pane: Pane::default(),
             conn: None,
             paused: false,
             next_try: Instant::now(),
-            last_error: None,
             draft: Draft::default(),
             eq_due: None,
             dialog: None,
+            popup: None,
             toasts: ToastManager::default(),
             logo,
             titlebar_dark: None,
             config,
-        };
-        if let Some(m) = preview {
-            app.preview(m);
         }
-        app
     }
 
+    #[cfg(debug_assertions)]
     pub fn show_page(&mut self, page: Page) {
         self.page = page;
     }
 
-    fn open(&mut self, model: &'static Model, saved: Saved, paired: bool, preview: bool) {
-        let target = Target {
-            model,
-            bt_mac: saved.bt_mac,
-            ble_mac: saved.ble_mac,
-            paired,
-            preview,
-        };
-        self.draft = Draft { preview: self.draft.preview, ..Draft::default() };
+    fn open(&mut self, link: Link, model: &'static Model, saved: Saved, sample: bool) {
+        self.draft = Draft::default();
         self.eq_due = None;
+        self.popup = None;
+        let key = saved.key();
         let has_case = model.kind == Kind::Tws && model.battery.contains(&Slot::C);
         let known = saved.bt_mac.and_then(|m| self.config.cases.get(&mac_text(m)));
         let state = State {
@@ -172,13 +199,17 @@ impl RoseApp {
             ..State::default()
         };
         self.conn = Some(Conn {
-            link: Link::open(target, self.scan.clone(), self.wake.clone()),
+            link,
             model,
-            name: saved.name.clone(),
+            name: self.config.names.get(&key).unwrap_or(&saved.name).clone(),
+            own_name: saved.name.clone(),
+            key,
+            greeted: false,
+            asked: false,
             saved,
             via: None,
             state,
-            preview,
+            sample,
             sent: Vec::new(),
             warned: false,
         });
@@ -186,52 +217,57 @@ impl RoseApp {
 
     fn connect(&mut self, d: &Found, model: &'static Model) {
         self.paused = false;
-        self.last_error = None;
         let saved = Saved {
             model: model.id.clone(),
             name: d.name.clone(),
             bt_mac: d.bt_mac,
             ble_mac: d.ble_mac,
         };
-        self.open(model, saved, d.paired, false);
+        let target = Target { model, bt_mac: d.bt_mac, ble_mac: d.ble_mac, paired: d.paired };
+        self.open(Link::open(target, self.scan.clone(), self.wake.clone()), model, saved, false);
     }
 
-    fn preview(&mut self, m: &'static Model) {
+    /// Opens a pretend device.
+    #[cfg(debug_assertions)]
+    pub fn open_sample(&mut self, m: &'static Model) {
         let saved = Saved { model: m.id.clone(), name: m.title(), bt_mac: None, ble_mac: None };
-        self.open(m, saved, false, true);
+        self.open(Link::sample(m, self.wake.clone()), m, saved, true);
     }
 
-    /// Model to use for a found device: the user's own choice first.
-    fn model_for(&self, d: &Found) -> Option<&'static Model> {
-        let own = d.bt_mac.and_then(|m| self.config.models.get(&mac_text(m)));
-        own.and_then(|id| by_id(id)).or_else(|| by_id(d.model?))
+    /// The user's nickname for a device, else its own name.
+    fn name_of(&self, d: &Found) -> String {
+        let key = d.bt_mac.or(d.ble_mac).map(mac_text).unwrap_or_default();
+        self.config.names.get(&key).unwrap_or(&d.name).clone()
     }
 
-    /// Connects to the last device, or on first use to the only one that is on.
+    /// Connects to an added device that Windows has just connected to.
     fn auto_connect(&mut self, devices: &[Found]) {
-        if self.conn.is_some() || self.paused || !self.config.auto_connect {
+        if self.conn.is_some() || self.paused || self.dialog.is_some() || Instant::now() < self.next_try {
             return;
         }
-        if Instant::now() < self.next_try {
-            return;
+        let ready = self.config.devices.iter().find_map(|l| {
+            let d = devices.iter().find(|d| (d.active || !d.paired) && same(l, d))?;
+            Some((d.clone(), d.model.and_then(by_id).or_else(|| by_id(&l.model))?))
+        });
+        if let Some((d, m)) = ready {
+            self.next_try = Instant::now() + Duration::from_secs(6);
+            self.connect(&d, m);
         }
-        let pick = match &self.config.last {
-            Some(l) => devices.iter().find(|d| {
-                (d.active || !d.paired)
-                    && ((l.bt_mac.is_some() && d.bt_mac == l.bt_mac)
-                        || (l.ble_mac.is_some() && d.ble_mac == l.ble_mac))
-            }),
-            None => {
-                let mut on = devices.iter().filter(|d| d.active && self.model_for(d).is_some());
-                on.next().filter(|_| on.next().is_none())
-            }
-        };
-        if let Some(d) = pick.cloned() {
-            let saved = self.config.last.as_ref().and_then(|l| by_id(&l.model));
-            if let Some(m) = self.model_for(&d).or(saved) {
-                self.next_try = Instant::now() + Duration::from_secs(6);
-                self.connect(&d, m);
-            }
+    }
+
+    /// Connects to an added device, also when nothing was heard from it.
+    fn reconnect(&mut self, key: &str) {
+        let Some(l) = self.config.devices.iter().find(|d| d.key() == key).cloned() else { return };
+        let d = self.scan.devices().into_iter().find(|d| same(&l, d)).unwrap_or(Found {
+            name: l.name.clone(),
+            model: None,
+            bt_mac: l.bt_mac,
+            ble_mac: l.ble_mac,
+            paired: l.bt_mac.is_some(),
+            active: false,
+        });
+        if let Some(m) = d.model.and_then(by_id).or_else(|| by_id(&l.model)) {
+            self.connect(&d, m);
         }
     }
 
@@ -245,8 +281,9 @@ impl RoseApp {
                     if c.model.mic {
                         c.link.send(Cmd::Mic(MicCmd::Meter(true)));
                     }
-                    if !c.preview {
-                        self.config.last = Some(c.saved.clone());
+                    if !c.sample {
+                        self.config.remember(&c.saved);
+                        self.pane = Pane::Devices;
                         self.config.save();
                     }
                 }
@@ -277,8 +314,9 @@ impl RoseApp {
                     }
                     c.state.apply(&ev);
                     if matches!(ev, Event::Battery { .. }) {
-                        if self.config.low_battery {
-                            warn_low(c, &mut self.toasts);
+                        warn_low(c, &mut self.toasts);
+                        if !std::mem::replace(&mut c.greeted, true) && self.config.popup {
+                            self.popup = Some(Instant::now());
                         }
                         let case = c.state.case.and_then(|x| x.percent).filter(|_| !c.state.case_old);
                         if let (true, Some(p), Some(m)) = (has_case(c), case, c.saved.bt_mac) {
@@ -294,18 +332,17 @@ impl RoseApp {
         if let Some(why) = closed {
             let c = self.conn.take().unwrap();
             self.eq_due = None;
+            self.popup = None;
+            self.dialog = None;
             self.next_try = Instant::now() + Duration::from_secs(5);
-            if !why.is_empty() {
-                // Repeating the same reason on every retry would only be noise.
-                if self.last_error.as_ref() != Some(&why) {
-                    let title = if c.via.is_some() {
-                        format!("{} disconnected", c.name)
-                    } else {
-                        format!("Could not connect to {}", c.name)
-                    };
-                    self.toasts.push(title, None, ToastKind::Error);
-                }
-                self.last_error = Some(why);
+            if why.is_empty() {
+                return;
+            }
+            if c.via.is_some() {
+                self.toasts.push(format!("{} disconnected", c.name), None, ToastKind::Error);
+            } else if c.asked {
+                let text = format!("{why}\n\n{}", pages::connect::help(c.model.kind));
+                self.dialog = Some(Dialog::tell("Connection failed".into(), text));
             }
         }
     }
@@ -327,24 +364,51 @@ impl RoseApp {
             }
             Act::Ask(d) => self.dialog = Some(d),
             Act::Connect(d, m) => {
-                if let Some(mac) = d.bt_mac {
-                    if d.model != Some(m.id.as_str()) {
-                        self.config.models.insert(mac_text(mac), m.id.clone());
-                        self.config.save();
-                    }
-                }
                 self.connect(&d, m);
+                self.ask_help();
             }
-            Act::Preview(m) => self.preview(m),
+            Act::Reconnect(key) => {
+                self.reconnect(&key);
+                self.ask_help();
+            }
+            Act::Remove(key) => {
+                self.config.forget(&key);
+                self.config.save();
+            }
+            Act::Pane(p) => self.pane = p,
+            Act::Rescan => self.scan.rescan(),
+            Act::Tell(title, text) => self.dialog = Some(Dialog::tell(title, text)),
             Act::Disconnect => {
                 self.conn = None;
                 self.paused = true;
-                self.last_error = None;
                 self.eq_due = None;
+                self.popup = None;
                 self.page = Page::Device;
             }
             Act::SaveConfig => self.config.save(),
+            Act::Renamed => {
+                self.config.save();
+                if let Some(c) = &mut self.conn {
+                    c.name = self.config.names.get(&c.key).unwrap_or(&c.own_name).clone();
+                }
+                self.toasts.push("Nickname saved", None, ToastKind::Success);
+            }
+            Act::DeletePreset(i) => {
+                if i < self.config.eq_presets.len() {
+                    self.config.eq_presets.remove(i);
+                    self.config.save();
+                }
+                self.draft.eq_edit = None;
+                self.draft.eq_name.clear();
+            }
+            Act::Hint(t) => self.toasts.push(t, None, ToastKind::Info),
             Act::Toast(t) => self.toasts.push(t, None, ToastKind::Success),
+        }
+    }
+
+    fn ask_help(&mut self) {
+        if let Some(c) = &mut self.conn {
+            c.asked = true;
         }
     }
 
@@ -405,7 +469,12 @@ impl RoseApp {
         let kind = self.conn.as_ref().map_or(Kind::Tws, |c| c.model.kind);
         let mic = self.conn.as_ref().is_some_and(|c| c.model.mic);
         let noise = self.conn.as_ref().is_none_or(|c| c.model.noise.is_some());
+        let open = self.conn.as_ref().is_some_and(|c| c.via.is_some());
         let (title, icon, about) = match self.page {
+            Page::Device if !open => match self.pane {
+                Pane::Devices => ("Devices", Icon::Device(kind), "Choose a device to connect"),
+                _ => ("Add device", Icon::Search, "ROSE devices near this PC"),
+            },
             Page::Device if noise => {
                 ("Device", Icon::Device(kind), "Battery, noise control and quick settings")
             }
@@ -414,10 +483,10 @@ impl RoseApp {
             Page::Sound => ("Sound", Icon::Sound, "Equalizer, codec and listening options"),
             Page::Controls if mic => ("Controls", Icon::Controls, "Recording, storage, remote and timecode"),
             Page::Controls => ("Controls", Icon::Controls, "Touch actions, prompts and finding your device"),
-            Page::Settings => ("Settings", Icon::Settings, "Connection and app behavior"),
+            Page::Settings => ("Settings", Icon::Settings, "Name, alerts and about"),
         };
         let subtitle = match &self.conn {
-            Some(c) if self.page != Page::Settings => format!("{} · {about}", c.name),
+            Some(c) if open && self.page != Page::Settings => format!("{} · {about}", c.name),
             _ => about.to_owned(),
         };
         egui::TopBottomPanel::top("header_bar")
@@ -447,13 +516,54 @@ impl RoseApp {
                         ui.label(body_text(&subtitle, 11.8, p.on_surface_variant));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| match &self.conn {
-                        Some(c) if c.preview => badge(ui, "PREVIEW", p.warning),
                         Some(c) if c.via.is_some() => badge(ui, "CONNECTED", p.success),
                         Some(_) => badge(ui, "CONNECTING", p.primary),
                         None => badge(ui, "NOT CONNECTED", p.outline),
                     });
                 });
             });
+    }
+
+    /// Slides in when a device connects and leaves by itself.
+    fn connected_popup(&mut self, ctx: &egui::Context, p: Palette) {
+        const STAY: f32 = 5.0;
+        let (Some(at), Some(c)) = (self.popup, &self.conn) else { return };
+        let age = at.elapsed().as_secs_f32();
+        if age > STAY || self.dialog.is_some() {
+            self.popup = None;
+            return;
+        }
+        let k = (age / 0.24).min((STAY - age) / 0.2).clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - k).powi(3);
+        let r = egui::Area::new(egui::Id::new("connected"))
+            .order(egui::Order::Foreground)
+            .anchor(Align2::CENTER_BOTTOM, vec2(0.0, 330.0 * (1.0 - ease) - 18.0))
+            .show(ctx, |ui| {
+                let mut f = m3_card_frame(16.0);
+                f.shadow = egui::epaint::Shadow {
+                    offset: vec2(0.0, 8.0),
+                    blur: 28.0,
+                    spread: 0.0,
+                    color: Color32::from_black_alpha(if p.is_dark { 130 } else { 50 }),
+                };
+                f.show(ui, |ui| {
+                    let w = 108.0 * c.model.battery.len().max(if c.model.mic { 4 } else { 3 }) as f32;
+                    ui.set_width(w);
+                    ui.vertical_centered(|ui| {
+                        ui.label(display_text(&c.name, 16.0, p.on_surface));
+                        ui.label(body_text("Connected", 12.0, p.on_surface_variant));
+                    });
+                    let (r, _) = ui.allocate_exact_size(vec2(w, 146.0), Sense::hover());
+                    crate::ui::art::device(ui.painter(), c.model.kind, r, p);
+                    pages::device::batteries(ui, c.model, &c.state, w);
+                });
+            })
+            .response;
+        if r.interact(Sense::click()).clicked() {
+            self.popup = Some(Instant::now() - Duration::from_secs_f32(STAY - 0.2));
+        }
+        let moving = k < 1.0;
+        ctx.request_repaint_after(Duration::from_millis(if moving { 12 } else { 100 }));
     }
 
     fn dialog(&mut self, ctx: &egui::Context, p: Palette) {
@@ -474,7 +584,7 @@ impl RoseApp {
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 m3_card_frame(22.0).show(ui, |ui| {
-                    ui.set_width(340.0);
+                    ui.set_width(390.0);
                     ui.label(display_text(&d.title, 16.0, p.on_surface));
                     ui.add_space(6.0);
                     ui.label(body_text(&d.body, 12.8, p.on_surface_variant));
@@ -484,7 +594,7 @@ impl RoseApp {
                         if ui.add(b(d.confirm, vec2(110.0, 36.0), true)).clicked() {
                             done = Some(true);
                         }
-                        if ui.add(m3_tonal_button("Cancel", vec2(90.0, 36.0), true)).clicked() {
+                        if !d.act.is_empty() && ui.add(m3_tonal_button("Cancel", vec2(90.0, 36.0), true)).clicked() {
                             done = Some(false);
                         }
                     });
@@ -492,6 +602,8 @@ impl RoseApp {
             });
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             done = Some(false);
+        } else if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && !d.danger {
+            done = Some(true);
         }
         if let Some(ok) = done {
             let d = self.dialog.take().unwrap();
@@ -502,8 +614,26 @@ impl RoseApp {
     }
 }
 
+/// A found device is one the user added.
+fn same(l: &Saved, d: &Found) -> bool {
+    (l.bt_mac.is_some() && d.bt_mac == l.bt_mac) || (l.ble_mac.is_some() && d.ble_mac == l.ble_mac)
+}
+
 fn has_case(c: &Conn) -> bool {
-    c.state.has_case && !c.preview
+    c.state.has_case && !c.sample
+}
+
+/// Keeps the window size for the next start.
+fn remember_size(ctx: &egui::Context, cfg: &mut Config) {
+    ctx.input(|i| {
+        let v = i.viewport();
+        let plain = !v.maximized.unwrap_or(false) && !v.minimized.unwrap_or(false) && !v.fullscreen.unwrap_or(false);
+        if let (true, Some(r)) = (plain, v.inner_rect) {
+            if r.width() > 100.0 && r.height() > 100.0 {
+                cfg.window = Some([r.width(), r.height()]);
+            }
+        }
+    });
 }
 
 fn warn_low(c: &mut Conn, toasts: &mut ToastManager) {
@@ -536,6 +666,8 @@ impl eframe::App for RoseApp {
         let devices = self.scan.devices();
         self.receive();
         self.auto_connect(&devices);
+        self.scan.pause(self.conn.as_ref().is_some_and(|c| c.via.is_some()));
+        remember_size(ctx, &mut self.config);
         if let Some((due, b)) = self.eq_due {
             let now = Instant::now();
             if now >= due {
@@ -576,6 +708,7 @@ impl eframe::App for RoseApp {
         for a in acts.take() {
             self.act(a);
         }
+        self.connected_popup(ctx, p);
         self.dialog(ctx, p);
         self.toasts.render(ctx);
     }
@@ -589,37 +722,44 @@ impl eframe::App for RoseApp {
 impl RoseApp {
     fn page_body(&mut self, ui: &mut egui::Ui, devices: &[Found], acts: &Acts) {
         if self.page == Page::Settings {
-            return pages::settings::show(ui, &mut self.config, acts);
+            let dev = self.conn.as_ref().filter(|c| c.via.is_some()).map(|c| pages::settings::Device {
+                model: c.model,
+                key: c.key.clone(),
+                own_name: &c.own_name,
+            });
+            return pages::settings::show(ui, &mut self.config, dev, &mut self.draft, acts);
         }
         let open = self.conn.as_ref().filter(|c| c.via.is_some());
         let Some(c) = open else {
             if self.page != Page::Device {
                 return pages::connect::empty(ui);
             }
-            let choice: Vec<_> = devices.iter().map(|d| (d.clone(), self.model_for(d))).collect();
-            return pages::connect::show(
-                ui,
-                pages::connect::View {
-                    devices: &choice,
-                    radio: self.scan.radio(),
-                    connecting: self.conn.as_ref().map(|c| c.name.as_str()),
-                    waiting: self
-                        .config
-                        .last
-                        .as_ref()
-                        .filter(|_| self.config.auto_connect && !self.paused)
-                        .map(|l| l.name.as_str()),
-                    error: self.last_error.as_deref(),
-                },
-                &mut self.draft,
-                acts,
-            );
+            let name = |key: &str, own: &str| self.config.names.get(key).map_or(own, |n| n).to_owned();
+            let view = pages::connect::View {
+                mine: self
+                    .config
+                    .devices
+                    .iter()
+                    .map(|d| (d, name(&d.key(), &d.name), d.key()))
+                    .collect(),
+                nearby: devices
+                    .iter()
+                    .filter(|d| d.model.is_some() && (d.active || d.ble_mac.is_some()))
+                    .map(|d| (d.clone(), self.name_of(d)))
+                    .collect(),
+                audio: devices.iter().filter(|d| d.active).cloned().collect(),
+                radio: self.scan.radio(),
+                connecting: self.conn.as_ref().map(|c| c.key.as_str()),
+            };
+            return pages::connect::show(ui, &view, &mut self.pane, acts);
         };
         let (m, s) = (c.model, &c.state);
         match self.page {
-            Page::Device => pages::device::show(ui, c, acts),
+            Page::Device => {
+                pages::device::show(ui, c, self.config.single_anc.contains(&c.key), acts)
+            }
             Page::Sound if m.mic => pages::mic::sound(ui, &s.mic, acts),
-            Page::Controls if m.mic => pages::mic::controls(ui, &s.mic, acts),
+            Page::Controls if m.mic => pages::mic::controls(ui, &s.mic, &mut self.draft, acts),
             Page::Sound => {
                 pages::sound::show(ui, m, s, &mut self.draft, &mut self.config, acts)
             }

@@ -28,26 +28,35 @@ fn main() -> eframe::Result<()> {
     }
     let Some(_instance) = system::single_instance() else { return Ok(()) };
 
+    #[cfg_attr(not(debug_assertions), allow(unused_mut))]
     let mut config = config::Config::load();
-    // Development helpers: `--preview MODEL_ID`, `--page sound`, `--theme light`.
-    let preview = value("--preview").flatten().and_then(model::by_id);
-    match value("--theme").flatten() {
-        Some("light") => config.theme_mode = config::ThemeMode::Light,
-        Some("dark") => config.theme_mode = config::ThemeMode::Dark,
-        _ => {}
-    }
-    let page = match value("--page").flatten() {
-        Some("sound") => app::Page::Sound,
-        Some("controls") => app::Page::Controls,
-        Some("settings") => app::Page::Settings,
-        _ => app::Page::Device,
+    let mut size = config.window.unwrap_or([900.0, 700.0]);
+    // Development builds can open a pretend device: `--sample MODEL_ID --page sound --theme light`.
+    #[cfg(debug_assertions)]
+    let (sample, page) = {
+        match value("--theme").flatten() {
+            Some("light") => config.theme_mode = config::ThemeMode::Light,
+            Some("dark") => config.theme_mode = config::ThemeMode::Dark,
+            _ => {}
+        }
+        if let Some(h) = value("--height").flatten().and_then(|h| h.parse().ok()) {
+            size = [900.0, h];
+        }
+        let page = match value("--page").flatten() {
+            Some("sound") => app::Page::Sound,
+            Some("controls") => app::Page::Controls,
+            Some("settings") => app::Page::Settings,
+            _ => app::Page::Device,
+        };
+        (value("--sample").flatten().and_then(model::by_id), page)
     };
-    let height = value("--height").flatten().and_then(|h| h.parse().ok()).unwrap_or(680.0);
+    size = [size[0].clamp(760.0, 1600.0), size[1].clamp(560.0, 2000.0)];
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(system::TITLE)
-            .with_inner_size([900.0, height])
+            .with_inner_size(size)
+            .with_clamp_size_to_monitor_size(true)
             .with_min_inner_size([760.0, 560.0])
             .with_icon(egui::IconData { rgba: ICON.to_vec(), width: 128, height: 128 }),
         centered: true,
@@ -58,8 +67,15 @@ fn main() -> eframe::Result<()> {
         system::TITLE,
         options,
         Box::new(move |cc| {
-            let mut app = app::RoseApp::new(cc, config, preview);
-            app.show_page(page);
+            #[cfg_attr(not(debug_assertions), allow(unused_mut))]
+            let mut app = app::RoseApp::new(cc, config);
+            #[cfg(debug_assertions)]
+            {
+                if let Some(m) = sample {
+                    app.open_sample(m);
+                }
+                app.show_page(page);
+            }
             Ok(Box::new(app))
         }),
     )

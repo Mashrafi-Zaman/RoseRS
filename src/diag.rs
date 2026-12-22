@@ -31,7 +31,7 @@ pub fn run(seconds: u64) -> std::path::PathBuf {
         let _ = writeln!(log, "Connecting to {} as {}", d.name, model.id);
         let start = Instant::now();
         let link = Link::open(
-            Target { model, bt_mac: d.bt_mac, ble_mac: d.ble_mac, paired: d.paired, preview: false },
+            Target { model, bt_mac: d.bt_mac, ble_mac: d.ble_mac, paired: d.paired },
             scan.clone(),
             Arc::new(|| {}),
         );

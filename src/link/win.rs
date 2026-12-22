@@ -23,6 +23,11 @@ pub fn start(scan: ScanHandle, wake: Waker) {
     std::thread::spawn(move || {
         let mut watcher: Option<BluetoothLEAdvertisementWatcher> = None;
         loop {
+            if scan.take_restart() {
+                if let Some(w) = watcher.take() {
+                    let _ = w.Stop();
+                }
+            }
             let radio = radio_present();
             let list = if radio { paired() } else { Vec::new() };
             if scan.set_paired(radio, list) {
@@ -35,10 +40,14 @@ pub fn start(scan: ScanHandle, wake: Waker) {
                         | BluetoothLEAdvertisementWatcherStatus::Created)
                 )
             });
-            if radio && !running {
+            if radio && !running && !scan.paused() {
                 watcher = listen(scan.clone(), wake.clone()).ok();
+            } else if scan.paused() {
+                if let Some(w) = watcher.take() {
+                    let _ = w.Stop();
+                }
             }
-            std::thread::sleep(Duration::from_millis(2500));
+            std::thread::sleep(Duration::from_millis(if scan.paused() { 5000 } else { 2000 }));
         }
     });
 }

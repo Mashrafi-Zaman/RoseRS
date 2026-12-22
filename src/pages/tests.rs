@@ -35,9 +35,9 @@ fn draw(ctx: &egui::Context, m: &'static Model, s: &State, page: u8, width: f32,
     let out = ctx.run(input, |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| match page {
             0 if m.mic => pages::mic::overview(ui, &s.mic, &acts),
-            0 => pages::device::settings(ui, m, s, &acts),
+            0 => pages::device::settings(ui, m, s, false, &acts),
             1 if m.mic => pages::mic::sound(ui, &s.mic, &acts),
-            2 if m.mic => pages::mic::controls(ui, &s.mic, &acts),
+            2 if m.mic => pages::mic::controls(ui, &s.mic, &mut draft, &acts),
             1 => pages::sound::show(ui, m, s, &mut draft, &mut cfg, &acts),
             _ => pages::controls::show(ui, m, s, &mut draft, &acts),
         });

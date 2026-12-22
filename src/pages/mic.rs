@@ -2,9 +2,13 @@
 
 use eframe::egui::{vec2, Rounding, Sense, Ui};
 
-use crate::app::{Act, Acts, Dialog};
+use std::time::{Duration, Instant};
+
+use crate::app::{Act, Acts, Dialog, Draft};
+use crate::model::Kind;
 use crate::proto::*;
 use crate::state::{MicState, TxState};
+use crate::ui::icons::Icon;
 use crate::ui::kit::*;
 use crate::ui::*;
 
@@ -51,7 +55,7 @@ pub fn overview(ui: &mut Ui, s: &MicState, acts: &Acts) {
             Some(false) => "Not connected",
             None => "",
         };
-        heading(ui, t.label(), sub);
+        section(ui, Icon::Device(Kind::Mic), t.label(), sub);
         if let Some((a, b)) = s.meter {
             level(ui, if t == MicTarget::Tx1 { a } else { b });
         }
@@ -64,7 +68,7 @@ pub fn overview(ui: &mut Ui, s: &MicState, acts: &Acts) {
         }
     });
     card(ui, |ui| {
-        heading(ui, "Receiver output", "How both microphones are mixed");
+        section(ui, Icon::Sound, "Receiver output", "How both microphones are mixed");
         let sel = s.channel.map(|v| v as usize);
         if let Some(i) = choices(ui, "channel", &["Stereo", "Mono", "Safety track"], sel, 3) {
             send(acts, MicCmd::Channel(i as u8));
@@ -86,7 +90,7 @@ fn gain(ui: &mut Ui, t: MicTarget, v: Option<u8>, acts: &Acts) {
 pub fn sound(ui: &mut Ui, s: &MicState, acts: &Acts) {
     let p = palette();
     both(ui, "sound", s, |ui, t, u| {
-        heading(ui, t.label(), "");
+        section(ui, Icon::Device(Kind::Mic), t.label(), "");
         gain(ui, t, u.gain, acts);
         ui.add_space(8.0);
         ui.label(medium_text("Noise reduction", 12.6, p.on_surface));
@@ -95,7 +99,7 @@ pub fn sound(ui: &mut Ui, s: &MicState, acts: &Acts) {
         if let Some(i) = choices(ui, "noise", &names, u.noise.map(|v| v as usize), 4) {
             // 32-bit recording only works without noise reduction.
             if i > 0 && u.float32 == Some(true) {
-                acts.push(Act::Toast("Switch recording to 24-bit first".into()));
+                acts.push(Act::Hint("Switch recording to 24-bit first".into()));
             } else {
                 send(acts, MicCmd::Noise(t, i as u8));
             }
@@ -112,11 +116,11 @@ pub fn sound(ui: &mut Ui, s: &MicState, acts: &Acts) {
         ui,
         "rx",
         |ui| {
-            heading(ui, "Receiver", "");
+            section(ui, Icon::Volume, "Receiver", "");
             gain(ui, MicTarget::Rx, s.units[0].gain, acts);
         },
         |ui| {
-            heading(ui, "Phone", "");
+            section(ui, Icon::Volume, "Phone", "");
             if let Some(v) = toggle(
                 ui,
                 "Phone speaker",
@@ -129,9 +133,9 @@ pub fn sound(ui: &mut Ui, s: &MicState, acts: &Acts) {
     );
 }
 
-pub fn controls(ui: &mut Ui, s: &MicState, acts: &Acts) {
+pub fn controls(ui: &mut Ui, s: &MicState, draft: &mut Draft, acts: &Acts) {
     both(ui, "record", s, |ui, t, u| {
-        heading(ui, t.label(), "");
+        section(ui, Icon::Device(Kind::Mic), t.label(), "");
         if let Some(v) = toggle(ui, "Record automatically", "Starts when it turns on", u.auto_record) {
             send(acts, MicCmd::AutoRecord(t, v));
         }
@@ -146,7 +150,7 @@ pub fn controls(ui: &mut Ui, s: &MicState, acts: &Acts) {
             let sel = u.float32.map(usize::from);
             if let Some(i) = dropdown(ui, "format", &["48 kHz / 24-bit", "48 kHz / 32-bit float"], sel, "–", 170.0) {
                 if u.record == Some(true) {
-                    acts.push(Act::Toast("Stop recording before changing the format".into()));
+                    acts.push(Act::Hint("Stop recording before changing the format".into()));
                 } else if i == 1 && u.noise.is_some_and(|n| n > 0) {
                     acts.push(Act::Ask(Dialog {
                         title: "Turn off noise reduction?".into(),
@@ -172,7 +176,7 @@ pub fn controls(ui: &mut Ui, s: &MicState, acts: &Acts) {
                 let other = &s.units[if t == MicTarget::Tx1 { 2 } else { 1 }];
                 let body = match i {
                     _ if i > 0 && other.remote.is_some_and(|r| r > 0) => {
-                        acts.push(Act::Toast("Only one transmitter can be a remote".into()));
+                        acts.push(Act::Hint("Only one transmitter can be a remote".into()));
                         return;
                     }
                     0 => return send(acts, MicCmd::Remote(t, 0)),
@@ -189,13 +193,13 @@ pub fn controls(ui: &mut Ui, s: &MicState, acts: &Acts) {
             }
         });
     });
-    timecode(ui, s, acts);
+    timecode(ui, s, draft, acts);
     card(ui, |ui| {
-        heading(ui, "Power and lights", "");
+        section(ui, Icon::Power, "Power and lights", "");
         if let Some(v) = toggle(ui, "Follow the camera", "Turns on and off with the camera", s.camera_power) {
             let input = s.timecode.is_some_and(|t| t.mode == 2);
             if v && input {
-                acts.push(Act::Toast("Not available while timecode is set to input".into()));
+                acts.push(Act::Hint("Not available while timecode is set to input".into()));
             } else {
                 send(acts, MicCmd::CameraPower(v));
             }
@@ -247,11 +251,53 @@ fn storage(ui: &mut Ui, t: MicTarget, u: &TxState, acts: &Acts) {
     });
 }
 
-fn timecode(ui: &mut Ui, s: &MicState, acts: &Acts) {
+/// Counting rate, frames in a full second and drop-frame, in the order of `FRAME_RATES`.
+const RATES: [(f64, u64, bool); 9] = [
+    (24000.0 / 1001.0, 24, false),
+    (24.0, 24, false),
+    (25.0, 25, false),
+    (30000.0 / 1001.0, 30, false),
+    (30000.0 / 1001.0, 30, true),
+    (30.0, 30, false),
+    (30.0, 30, true),
+    (50.0, 50, false),
+    (60.0, 60, false),
+];
+
+/// The running timecode as the receiver counts it: from the last reset, or the time of day.
+fn timecode_text(t: Timecode, since_reset: f64, day: f64) -> String {
+    let (rate, full, drop) = RATES[(t.fps as usize).min(RATES.len() - 1)];
+    let mut frame = if t.realtime {
+        return clock_text(day as u64, ((day.fract()) * full as f64) as u64);
+    } else {
+        (since_reset * rate) as u64
+    };
+    if drop {
+        // Two numbers are skipped each minute, except every tenth.
+        let (tens, rest) = (frame / 17982, frame % 17982);
+        frame += 18 * tens + 2 * (rest.max(2) - 2).div_euclid(1798);
+    }
+    clock_text(frame / full, frame % full)
+}
+
+fn clock_text(s: u64, frame: u64) -> String {
+    format!("{:02}:{:02}:{:02}:{frame:02}", s / 3600 % 24, s / 60 % 60, s % 60)
+}
+
+fn readout(ui: &mut Ui, text: &str) {
+    let p = palette();
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
+    ui.painter().rect_filled(r, Rounding::same(16.0), p.surface_container_high);
+    text_in(ui, r, text, font_mono(26.0), p.on_surface);
+    ui.ctx().request_repaint_after(Duration::from_millis(40));
+}
+
+fn timecode(ui: &mut Ui, s: &MicState, draft: &mut Draft, acts: &Acts) {
     let p = palette();
     card(ui, |ui| {
-        heading(
+        section(
             ui,
+            Icon::Clock,
             "Timecode",
             "Keeps cameras and recorders in step. The signal is loud noise: don't listen to it.",
         );
@@ -261,7 +307,7 @@ fn timecode(ui: &mut Ui, s: &MicState, acts: &Acts) {
         if let Some(i) = choices(ui, "tc", &["Off", "Output", "Input"], sel, 3) {
             let linked = s.units[1..].iter().any(|u| u.connected == Some(true));
             if i > 0 && !linked {
-                acts.push(Act::Toast("Connect a transmitter first".into()));
+                acts.push(Act::Hint("Connect a transmitter first".into()));
             } else {
                 set(Timecode { mode: i as u8, io: now.io.clamp(1, if i == 2 { 1 } else { 3 }), ..now });
             }
@@ -277,14 +323,21 @@ fn timecode(ui: &mut Ui, s: &MicState, acts: &Acts) {
             }
         });
         separator(ui);
-        if let Some(v) = toggle(
+        let since = *draft.timecode.get_or_insert_with(Instant::now);
+        ui.add_space(8.0);
+        readout(ui, &timecode_text(now, since.elapsed().as_secs_f64(), crate::link::day_seconds()));
+        ui.add_space(6.0);
+        if let Some(i) = choices(
             ui,
-            "Count from the clock",
-            "Off counts from zero",
-            Some(now.realtime),
+            "count",
+            &["Reset timecode", "Real-time clock"],
+            now.realtime.then_some(1),
+            2,
         ) {
-            set(Timecode { realtime: v, ..now });
+            draft.timecode = Some(Instant::now());
+            set(Timecode { realtime: i == 1, ..now });
         }
+        ui.add_space(6.0);
         if now.mode == 1 {
             separator(ui);
             ui.add_space(6.0);
@@ -313,4 +366,21 @@ fn timecode(ui: &mut Ui, s: &MicState, acts: &Acts) {
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timecode_counts_like_a_camera() {
+        let t = |fps, realtime| Timecode { mode: 1, io: 1, fps, realtime };
+        assert_eq!(timecode_text(t(2, false), 61.5, 0.0), "00:01:01:12");
+        assert_eq!(timecode_text(t(2, true), 5.0, 3661.25), "01:01:01:06");
+        // Frame 1800 at 29.97 DF is the first of minute one and skips :00 and :01.
+        let at = |f: f64| timecode_text(t(4, false), (f + 0.5) * 1001.0 / 30000.0, 0.0);
+        assert_eq!(at(1799.0), "00:00:59:29");
+        assert_eq!(at(1800.0), "00:01:00:02");
+        assert_eq!(at(17982.0), "00:10:00:00");
+    }
 }
