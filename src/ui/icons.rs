@@ -2,41 +2,9 @@
 
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
-use eframe::egui::{self, pos2, vec2, Color32, Painter, Pos2, Rect, Rounding, Shape, Stroke, Ui};
+use eframe::egui::{pos2, vec2, Color32, Painter, Pos2, Rect, Rounding, Shape, Stroke};
 
 use crate::model::Kind;
-
-pub fn draw_sun_icon(ui: &mut Ui, size: f32, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
-    let p = ui.painter();
-    let c = rect.center();
-    p.circle_filled(c, size * 0.22, color);
-    for i in 0..8 {
-        let a = i as f32 * FRAC_PI_4;
-        let at = |r: f32| pos2(c.x + a.cos() * size * r, c.y + a.sin() * size * r);
-        p.line_segment([at(0.31), at(0.44)], Stroke::new(1.3_f32, color));
-    }
-}
-
-pub fn draw_moon_icon(ui: &mut Ui, size: f32, color: Color32, cutout_bg: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
-    let p = ui.painter();
-    let c = rect.center();
-    p.circle_filled(c, size * 0.36, color);
-    p.circle_filled(pos2(c.x + size * 0.16, c.y - size * 0.12), size * 0.29, cutout_bg);
-}
-
-pub fn draw_monitor_icon(ui: &mut Ui, size: f32, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
-    let p = ui.painter();
-    let c = rect.center();
-    let scr = Rect::from_center_size(pos2(c.x, c.y - size * 0.08), vec2(size * 0.78, size * 0.56));
-    let st = Stroke::new(1.3_f32, color);
-    p.rect_stroke(scr, Rounding::same(1.8), st);
-    let foot = scr.bottom() + size * 0.16;
-    p.line_segment([pos2(c.x, scr.bottom()), pos2(c.x, foot)], st);
-    p.line_segment([pos2(c.x - size * 0.22, foot), pos2(c.x + size * 0.22, foot)], st);
-}
 
 pub fn arc(p: &Painter, c: Pos2, r: f32, from: f32, to: f32, st: Stroke) {
     let n = ((r * (to - from).abs() / 2.0) as usize).clamp(8, 96);
@@ -74,6 +42,7 @@ pub enum Icon {
     Codec,
     Clock,
     Info,
+    Theme,
     Power,
 }
 
@@ -271,6 +240,17 @@ pub fn paint(p: &Painter, icon: Icon, c: Pos2, s: f32, col: Color32, bg: Color32
         Icon::Clock => {
             p.circle_stroke(c, s * 0.38, st);
             p.add(Shape::line(vec![at(0.0, -0.2), at(0.0, 0.02), at(0.15, 0.11)], st));
+        }
+        Icon::Theme => {
+            // Half light, half dark.
+            p.circle_stroke(c, s * 0.38, st);
+            let half = (0..=20)
+                .map(|i| {
+                    let a = PI / 2.0 + PI * i as f32 / 20.0;
+                    pos2(c.x + a.cos() * s * 0.38, c.y + a.sin() * s * 0.38)
+                })
+                .collect();
+            p.add(Shape::convex_polygon(half, col, Stroke::NONE));
         }
         Icon::Info => {
             p.circle_stroke(c, s * 0.38, st);

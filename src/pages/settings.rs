@@ -3,7 +3,7 @@
 use eframe::egui::{self, vec2, Ui};
 
 use crate::app::{Act, Acts, Draft};
-use crate::config::Config;
+use crate::config::{Config, ThemeMode};
 use crate::model::{Kind, Model};
 use crate::ui::icons::Icon;
 use crate::ui::kit::*;
@@ -19,6 +19,15 @@ pub struct Device<'a> {
 }
 
 pub fn show(ui: &mut Ui, cfg: &mut Config, dev: Option<Device>, draft: &mut Draft, acts: &Acts) {
+    card(ui, |ui| {
+        section(ui, Icon::Theme, "Appearance", "System follows the Windows color mode");
+        let modes = [ThemeMode::Light, ThemeMode::Dark, ThemeMode::System];
+        let sel = modes.iter().position(|m| *m == cfg.theme_mode);
+        if let Some(i) = choices(ui, "theme", &["Light", "Dark", "System"], sel, 3) {
+            cfg.theme_mode = modes[i];
+            acts.push(Act::SaveConfig);
+        }
+    });
     card(ui, |ui| match dev {
         Some(d) => personal(ui, cfg, &d, draft, acts),
         None => section(ui, Icon::Info, "Personalization", "Connect a device to change its name and alerts"),

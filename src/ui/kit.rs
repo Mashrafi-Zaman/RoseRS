@@ -373,8 +373,47 @@ pub fn tiles(
     hit
 }
 
-/// Battery level: a ring with a mark, the number and a label.
-pub fn battery(ui: &mut Ui, size: Vec2, mark: &str, label: &str, percent: Option<u8>, charging: bool, old: bool) -> egui::Response {
+/// One battery of a device.
+pub struct Battery {
+    /// Short name shown inside the ring.
+    pub mark: &'static str,
+    pub label: &'static str,
+    pub percent: Option<u8>,
+    pub charging: bool,
+    /// The level is from an earlier time.
+    pub old: bool,
+}
+
+impl Battery {
+    fn color(&self, p: Palette) -> Color32 {
+        match self.percent {
+            _ if self.old => p.outline,
+            Some(x) if x <= 15 && !self.charging => p.danger,
+            Some(x) if x <= 30 && !self.charging => p.warning,
+            _ => p.success,
+        }
+    }
+
+    fn text(&self) -> String {
+        self.percent.map_or("–".to_owned(), |x| format!("{x}%"))
+    }
+}
+
+/// Level ring, filled from the top. `v` is 0 to 1.
+fn ring(painter: &egui::Painter, c: Pos2, radius: f32, width: f32, v: f32, col: Color32, track: Color32) {
+    painter.circle_stroke(c, radius, Stroke::new(width, track));
+    if v > 0.005 {
+        let from = -PI / 2.0;
+        let to = from + PI * 2.0 * v;
+        arc(painter, c, radius, from, to, Stroke::new(width, col));
+        for a in [from, to] {
+            painter.circle_filled(pos2(c.x + a.cos() * radius, c.y + a.sin() * radius), width / 2.0, col);
+        }
+    }
+}
+
+/// Battery tile: ring, number and label side by side.
+pub fn battery(ui: &mut Ui, size: Vec2, b: &Battery) -> egui::Response {
     let p = palette();
     let (r, resp) = ui.allocate_exact_size(size, Sense::hover());
     let bg = color_lerp(p.surface_container, p.surface_container_high, 0.6);
@@ -382,39 +421,67 @@ pub fn battery(ui: &mut Ui, size: Vec2, mark: &str, label: &str, percent: Option
     let painter = ui.painter();
     let radius = 19.0;
     let c = pos2(r.left() + 14.0 + radius, r.center().y);
-    let target = percent.unwrap_or(0) as f32 / 100.0;
+    let target = b.percent.unwrap_or(0) as f32 / 100.0;
     let v = ui.ctx().animate_value_with_time(resp.id.with("level"), target, 0.4);
-    let col = match percent {
-        _ if old => p.outline,
-        Some(x) if x <= 15 && !charging => p.danger,
-        Some(x) if x <= 30 && !charging => p.warning,
-        _ => p.success,
-    };
-    painter.circle_stroke(c, radius, Stroke::new(4.5_f32, p.surface_container_highest));
-    if percent.is_some() && v > 0.005 {
-        let from = -PI / 2.0;
-        arc(painter, c, radius, from, from + PI * 2.0 * v, Stroke::new(4.5_f32, col));
-        for a in [from, from + PI * 2.0 * v] {
-            painter.circle_filled(pos2(c.x + a.cos() * radius, c.y + a.sin() * radius), 2.25, col);
-        }
-    }
-    if charging {
+    let col = b.color(p);
+    ring(painter, c, radius, 4.5, v, col, p.surface_container_highest);
+    if b.charging {
         paint(painter, Icon::Bolt, c, 19.0, col, bg);
     } else {
-        painter.text(c, Align2::CENTER_CENTER, mark, font_bold(12.0), p.on_surface_variant);
+        painter.text(c, Align2::CENTER_CENTER, b.mark, font_bold(12.0), p.on_surface_variant);
     }
     let x = c.x + radius + 12.0;
-    let fg = if percent.is_some() && !old { p.on_surface } else { p.on_surface_variant };
-    let text = percent.map_or("–".to_owned(), |x| format!("{x}%"));
-    painter.text(pos2(x, r.center().y - 8.0), Align2::LEFT_CENTER, text, font_bold(17.0), fg);
+    let fg = if b.percent.is_some() && !b.old { p.on_surface } else { p.on_surface_variant };
+    painter.text(pos2(x, r.center().y - 8.0), Align2::LEFT_CENTER, b.text(), font_bold(17.0), fg);
+    let label = match (b.charging, b.old && b.percent.is_some()) {
+        (true, _) => format!("{} · charging", b.label),
+        (_, true) => format!("{} · last known", b.label),
+        _ => b.label.to_owned(),
+    };
     let mut job = egui::text::LayoutJob::single_section(
-        label.to_owned(),
+        label,
         egui::TextFormat::simple(font_regular(11.4), p.on_surface_variant),
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width((r.right() - 8.0 - x).max(10.0));
     let g = painter.layout_job(job);
     painter.galley(pos2(x, r.center().y + 4.0), g, p.on_surface_variant);
     resp
+}
+
+/// Battery with the number inside the ring and the label below, for the popup.
+/// `part` is how much of the level is shown, 0 to 1.
+pub fn battery_ring(ui: &Ui, r: Rect, b: &Battery, part: f32) {
+    let p = palette();
+    let bg = color_lerp(p.surface_container, p.surface_container_high, 0.6);
+    let c = pos2(r.center().x, r.top() + 38.0);
+    let col = b.color(p);
+    let ease = 1.0 - (1.0 - part).powi(3);
+    let v = b.percent.unwrap_or(0) as f32 / 100.0 * ease;
+    ring(ui.painter(), c, 25.0, 5.0, v, col, p.surface_container_highest);
+    let fg = if b.percent.is_some() && !b.old { p.on_surface } else { p.on_surface_variant };
+    let up = if b.charging { 4.0 } else { 0.0 };
+    ui.painter().text(c - vec2(0.0, up), Align2::CENTER_CENTER, b.text(), font_bold(13.0), fg);
+    if b.charging {
+        paint(ui.painter(), Icon::Bolt, c + vec2(0.0, 11.0), 11.0, col, bg);
+    }
+    let line = Rect::from_center_size(pos2(r.center().x, r.bottom() - 17.0), vec2(r.width() - 8.0, 16.0));
+    text_in(ui, line, b.label, font_medium(12.0), p.on_surface_variant);
+}
+
+/// Round button with a cross.
+pub fn close_button(ui: &Ui, r: Rect, key: &str) -> bool {
+    let p = palette();
+    let resp = ui.interact(r, ui.id().with(key), Sense::click());
+    hand_on_hover(&resp);
+    let hot = resp.hovered();
+    if hot {
+        ui.painter().circle_filled(r.center(), r.width() / 2.0, p.surface_container_highest);
+    }
+    let col = if hot { p.on_surface } else { p.on_surface_variant };
+    for m in [vec2(4.5, 4.5), vec2(4.5, -4.5)] {
+        ui.painter().line_segment([r.center() - m, r.center() + m], Stroke::new(1.7_f32, col));
+    }
+    resp.clicked()
 }
 
 /// Drop-down button. Returns the index picked.

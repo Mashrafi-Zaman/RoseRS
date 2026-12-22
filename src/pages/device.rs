@@ -100,47 +100,51 @@ fn hero(ui: &mut Ui, c: &Conn, acts: &Acts) {
             }
         }
         ui.add_space(8.0);
-        batteries(ui, m, s, ui.available_width());
+        batteries(ui, m, s);
     });
 }
 
-/// Battery tiles in one row of width `w`.
-pub fn batteries(ui: &mut Ui, m: &Model, s: &State, w: f32) {
-    let cells: Vec<(&str, &str, Option<Cell>, bool)> = if m.mic {
-        let b = &s.mic.battery;
-        vec![
-            ("RX", "Receiver", b[0], false),
-            ("1", "Transmitter 1", b[1], false),
-            ("2", "Transmitter 2", b[2], false),
-            ("D", "Dock", b[3], false),
-        ]
-    } else {
-        m.battery
-            .iter()
-            .map(|slot| match slot {
-                Slot::L => ("L", "Left", s.left, false),
-                Slot::R => ("R", "Right", s.right, false),
-                Slot::C if m.kind == Kind::Tws => ("C", "Case", s.case, s.has_case && s.case_old),
-                // Headphones and speakers report their own level in one of the slots.
-                Slot::C => ("", "Battery", s.case.or(s.left), false),
-            })
-            .collect()
+/// Every battery the device reports.
+pub fn cells(m: &Model, s: &State) -> Vec<Battery> {
+    let new = |mark, label, cell: Option<Cell>, old: bool| Battery {
+        mark,
+        label,
+        percent: cell.and_then(|c| c.percent),
+        charging: !old && cell.is_some_and(|c| c.charging),
+        old,
     };
+    if m.mic {
+        let b = &s.mic.battery;
+        return vec![
+            new("RX", "Receiver", b[0], false),
+            new("1", "Transmitter 1", b[1], false),
+            new("2", "Transmitter 2", b[2], false),
+            new("D", "Dock", b[3], false),
+        ];
+    }
+    m.battery
+        .iter()
+        .map(|slot| match slot {
+            Slot::L => new("L", "Left", s.left, false),
+            Slot::R => new("R", "Right", s.right, false),
+            Slot::C if m.kind == Kind::Tws => new("C", "Case", s.case, s.has_case && s.case_old),
+            // Headphones and speakers report their own level in one of the slots.
+            Slot::C => new("", "Battery", s.case.or(s.left), false),
+        })
+        .collect()
+}
+
+/// Battery tiles in one row.
+fn batteries(ui: &mut Ui, m: &Model, s: &State) {
+    let cells = cells(m, s);
     let n = cells.len().max(1) as f32;
     let gap = 10.0;
-    let size = vec2(((w - gap * (n - 1.0)) / n).floor(), 62.0);
+    let size = vec2(((ui.available_width() - gap * (n - 1.0)) / n).floor(), 62.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        for (mark, label, cell, old) in cells {
-            let charging = cell.is_some_and(|c| c.charging) && !old;
-            let text = match (charging, old && cell.is_some()) {
-                _ if size.x < 140.0 => label.to_owned(),
-                (true, _) => format!("{label} · charging"),
-                (_, true) => format!("{label} · last known"),
-                _ => label.to_owned(),
-            };
-            let r = battery(ui, size, mark, &text, cell.and_then(|c| c.percent), charging, old);
-            if old {
+        for c in cells {
+            let r = battery(ui, size, &c);
+            if c.old {
                 r.on_hover_text("Put an earphone in the case to update its level");
             }
         }

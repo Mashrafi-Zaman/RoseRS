@@ -10,24 +10,18 @@ use super::icons::arc;
 use super::{color_lerp, Palette};
 use crate::model::Kind;
 
-/// Draws a device centred in `r`, about 210 × 130 points.
+/// Draws a device in `r` with a soft glow behind it.
 pub fn device(p: &Painter, kind: Kind, r: Rect, pal: Palette) {
     let c = r.center();
-    let base = if pal.is_dark { Color32::from_rgb(66, 76, 104) } else { Color32::from_rgb(214, 222, 238) };
-    let tone = |t: f32| color_lerp(base, Color32::WHITE, t);
-    let shade = |t: f32| color_lerp(base, Color32::from_rgb(12, 16, 28), t);
-    let edge = Stroke::new(1.0_f32, if pal.is_dark { tone(0.18) } else { shade(0.22) });
-    let at = |x: f32, y: f32| pos2(c.x + x, c.y + y);
-    // Soft glow behind the device.
     let mut glow = Mesh::default();
     let (rx, ry) = (r.width() * 0.5, r.height() * 0.5);
-    glow.colored_vertex(at(0.0, 0.0), color_lerp(pal.surface_container, pal.primary, 0.26));
+    glow.colored_vertex(c, color_lerp(pal.surface_container, pal.primary, 0.26));
     for i in 0..48u32 {
         let a = TAU * i as f32 / 48.0;
         // Two rings, so the light falls off softly.
         for (k, t) in [(0.55, 0.11), (1.0, 0.0)] {
             glow.colored_vertex(
-                at(a.cos() * rx * k, a.sin() * ry * k),
+                pos2(c.x + a.cos() * rx * k, c.y + a.sin() * ry * k),
                 color_lerp(pal.surface_container, pal.primary, t),
             );
         }
@@ -37,6 +31,17 @@ pub fn device(p: &Painter, kind: Kind, r: Rect, pal: Palette) {
         glow.add_triangle(m, n + 1, m + 1);
     }
     p.add(Shape::mesh(glow));
+    figure(p, kind, r, pal);
+}
+
+/// Draws a device centred in `r`, about 210 × 130 points.
+pub fn figure(p: &Painter, kind: Kind, r: Rect, pal: Palette) {
+    let c = r.center();
+    let base = if pal.is_dark { Color32::from_rgb(66, 76, 104) } else { Color32::from_rgb(214, 222, 238) };
+    let tone = |t: f32| color_lerp(base, Color32::WHITE, t);
+    let shade = |t: f32| color_lerp(base, Color32::from_rgb(12, 16, 28), t);
+    let edge = Stroke::new(1.0_f32, if pal.is_dark { tone(0.18) } else { shade(0.22) });
+    let at = |x: f32, y: f32| pos2(c.x + x, c.y + y);
     let dark_part = shade(if pal.is_dark { 0.62 } else { 0.5 });
     match kind {
         Kind::Tws => {

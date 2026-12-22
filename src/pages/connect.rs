@@ -217,28 +217,44 @@ fn add(ui: &mut Ui, v: &View, acts: &Acts) {
     let p = palette();
     back(ui, Pane::Devices, acts);
     card(ui, |ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 150.0), Sense::hover());
-        radar(ui, r.center());
+        let n = v.nearby.len();
+        let slot = vec2(230.0, 214.0);
+        let cols = ((ui.available_width() / slot.x) as usize).clamp(1, n.max(1));
+        let rows = n.div_ceil(cols).max(1);
+        let (area, _) = ui.allocate_exact_size(
+            vec2(ui.available_width(), slot.y * rows as f32 + 16.0),
+            Sense::hover(),
+        );
+        radar(ui, area, n > 0);
+        // What was found appears in the middle of the search.
+        for (i, (d, name)) in v.nearby.iter().enumerate() {
+            let Some(m) = d.model.and_then(by_id) else { continue };
+            let (line, col) = (i / cols, i % cols);
+            let in_line = (n - line * cols).min(cols) as f32;
+            let c = pos2(
+                area.center().x + (col as f32 - (in_line - 1.0) / 2.0) * slot.x,
+                area.top() + 8.0 + slot.y * (line as f32 + 0.5),
+            );
+            let key = d.bt_mac.or(d.ble_mac).map(mac_text).unwrap_or_default();
+            let busy = v.connecting == Some(key.as_str());
+            if spot(ui, Rect::from_center_size(c, slot), &key, m.kind, name, busy) {
+                acts.push(if busy { Act::Disconnect } else { Act::Connect(d.clone(), m) });
+            }
+        }
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
-            ui.label(display_text("Searching…", 18.0, p.on_surface));
-            ui.label(body_text("Choose the device you want to connect", 12.6, p.on_surface_variant));
+            let (title, text) = match n {
+                0 => ("Searching…", "Switch your device on and keep it near this PC"),
+                _ => ("Still searching…", "Choose the device you want to connect"),
+            };
+            ui.label(display_text(title, 16.0, p.on_surface));
+            ui.label(body_text(text, 12.6, p.on_surface_variant));
             ui.add_space(10.0);
             if ui.add(m3_tonal_button("Search again", vec2(130.0, 34.0), true)).clicked() {
                 acts.push(Act::Rescan);
             }
             ui.add_space(4.0);
         });
-    });
-    grid(ui, v.nearby.len(), |ui, i, size| {
-        let (d, name) = &v.nearby[i];
-        let Some(m) = d.model.and_then(by_id) else { return };
-        let key = d.bt_mac.or(d.ble_mac).map(mac_text).unwrap_or_default();
-        let busy = v.connecting == Some(key.as_str());
-        let state = if busy { "Connecting" } else { "Connect" };
-        if tile(ui, size, &key, m.kind, name, busy, state, false).0 {
-            acts.push(if busy { Act::Disconnect } else { Act::Connect(d.clone(), m) });
-        }
     });
     card(ui, |ui| {
         row(ui, "Can't find your device?", "See the usual causes", 224.0, |ui| {
@@ -261,17 +277,46 @@ fn add(ui: &mut Ui, v: &View, acts: &Acts) {
     });
 }
 
-/// Rings that spread while searching.
-fn radar(ui: &Ui, c: egui::Pos2) {
+/// A found device inside the search rings. Returns true when clicked.
+fn spot(ui: &mut Ui, r: Rect, key: &str, kind: Kind, name: &str, busy: bool) -> bool {
+    let p = palette();
+    let resp = ui.interact(r.shrink(6.0), ui.id().with(("found", key)), Sense::click());
+    hand_on_hover(&resp);
+    let show = ui.ctx().animate_bool_with_time(resp.id.with("show"), true, 0.3);
+    let h = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered() || busy, 0.12);
+    ui.scope(|ui| {
+        ui.set_opacity(show);
+        let pic = Rect::from_center_size(r.center() - vec2(0.0, 34.0), vec2(r.width() - 10.0, 140.0));
+        art::figure(ui.painter(), kind, pic, p);
+        let line = |y: f32| Rect::from_center_size(pos2(r.center().x, y), vec2(r.width() - 16.0, 20.0));
+        text_in(ui, line(r.bottom() - 62.0), name, font_bold(14.5), p.on_surface);
+        let b = Rect::from_center_size(pos2(r.center().x, r.bottom() - 30.0), vec2(124.0, 34.0));
+        ui.painter().rect_filled(b, 17.0, color_lerp(p.primary, p.on_surface, h * 0.12));
+        text_in(ui, b, if busy { "Connecting…" } else { "Connect" }, font_medium(12.8), p.on_primary);
+    });
+    resp.clicked()
+}
+
+/// Rings that spread while searching, with a magnifier until something is found.
+fn radar(ui: &Ui, area: Rect, found: bool) {
     let p = palette();
     let t = ui.input(|i| i.time) as f32;
     let tint = |a: f32| color_lerp(p.surface_container, p.primary, a);
-    for i in 0..3 {
-        let k = (t * 0.32 + i as f32 / 3.0).fract();
-        ui.painter().circle_stroke(c, 30.0 + 42.0 * k, Stroke::new(1.6_f32, tint(0.45 * (1.0 - k))));
+    let painter = ui.painter().with_clip_rect(area.expand2(vec2(0.0, 14.0)));
+    let k = ui.ctx().animate_bool_with_time(ui.id().with("found any"), found, 0.35);
+    // Centred on the picture, and fainter behind text.
+    let c = area.center() - vec2(0.0, 30.0 * k);
+    let strong = 0.45 - 0.2 * k;
+    let from = 32.0 + 34.0 * k;
+    let to = 104.0 + 46.0 * k;
+    for i in 0..4 {
+        let k = (t * 0.26 + i as f32 / 4.0).fract();
+        painter.circle_stroke(c, from + (to - from) * k, Stroke::new(1.6_f32, tint(strong * (1.0 - k))));
     }
-    ui.painter().circle_filled(c, 30.0, tint(0.2));
-    paint(ui.painter(), Icon::Search, c + vec2(1.0, 1.0), 30.0, p.primary, tint(0.2));
+    if !found {
+        painter.circle_filled(c, 32.0, tint(0.2));
+        paint(&painter, Icon::Search, c + vec2(1.0, 1.0), 32.0, p.primary, tint(0.2));
+    }
     // Animated only while someone may be looking.
     if ui.input(|i| i.viewport().focused.unwrap_or(true)) {
         ui.ctx().request_repaint_after(Duration::from_millis(33));

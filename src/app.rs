@@ -17,7 +17,7 @@ use crate::proto::{Ack, Cell, Cmd, Event, MicCmd, MicEvent};
 use crate::state::State;
 use crate::system::flash_window;
 use crate::ui::icons::{self, Icon};
-use crate::ui::kit::badge;
+use crate::ui::kit::{badge, close_button};
 use crate::ui::toast::{ToastKind, ToastManager};
 use crate::ui::*;
 
@@ -316,7 +316,7 @@ impl RoseApp {
                         _ => {}
                     }
                     c.state.apply(&ev);
-                    if matches!(ev, Event::Battery { .. }) {
+                    if matches!(ev, Event::Battery { .. } | Event::Mic(MicEvent::Battery(_))) {
                         warn_low(c, &mut self.toasts);
                         if !std::mem::replace(&mut c.greeted, true) && self.config.popup {
                             self.popup = Some(Instant::now());
@@ -442,29 +442,6 @@ impl RoseApp {
                     rail_button(ui, &mut self.page, page, label, icon, p);
                     ui.add_space(4.0);
                 }
-                let remaining = ui.available_height();
-                ui.add_space((remaining - 120.0).max(12.0));
-                ui.horizontal(|ui| {
-                    ui.add_space(11.0);
-                    if m3_vertical_theme_selector(
-                        ui,
-                        &mut self.config.theme_mode,
-                        |ui, c| icons::draw_sun_icon(ui, 13.0, c),
-                        |ui, c, cut| icons::draw_moon_icon(ui, 13.0, c, cut),
-                        |ui, c| icons::draw_monitor_icon(ui, 13.0, c),
-                    ) {
-                        self.config.save();
-                        sync_theme(ctx, self.config.theme_mode);
-                    }
-                });
-                ui.add_space(8.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(body_text(
-                        concat!("v", env!("CARGO_PKG_VERSION")),
-                        11.0,
-                        p.on_surface_variant,
-                    ));
-                });
             });
     }
 
@@ -486,7 +463,7 @@ impl RoseApp {
             Page::Sound => ("Sound", Icon::Sound, "Equalizer, codec and listening options"),
             Page::Controls if mic => ("Controls", Icon::Controls, "Recording, storage, remote and timecode"),
             Page::Controls => ("Controls", Icon::Controls, "Touch actions, prompts and finding your device"),
-            Page::Settings => ("Settings", Icon::Settings, "Name, alerts and about"),
+            Page::Settings => ("Settings", Icon::Settings, "Appearance, device options and about"),
         };
         let subtitle = match &self.conn {
             Some(c) if open && self.page != Page::Settings => format!("{} · {about}", c.name),
@@ -530,46 +507,99 @@ impl RoseApp {
     /// Slides in when a device connects and leaves by itself.
     fn connected_popup(&mut self, ctx: &egui::Context, p: Palette) {
         const STAY: f32 = 5.0;
+        const OUT: f32 = 0.22;
         let (Some(at), Some(c)) = (self.popup, &self.conn) else { return };
         let age = at.elapsed().as_secs_f32();
         if age > STAY || self.dialog.is_some() {
             self.popup = None;
             return;
         }
-        let k = (age / 0.24).min((STAY - age) / 0.2).clamp(0.0, 1.0);
-        let ease = 1.0 - (1.0 - k).powi(3);
+        // Comes in with a small overshoot, leaves straight.
+        let (rise, fade) = if age > STAY - OUT {
+            let t = ((STAY - age) / OUT).clamp(0.0, 1.0);
+            (t * t, t)
+        } else {
+            let t = (age / 0.42).min(1.0) - 1.0;
+            (1.0 + 2.2 * t * t * t + 1.2 * t * t, (age / 0.2).min(1.0))
+        };
+        let cells = pages::device::cells(c.model, &c.state);
+        let w = (104.0 * cells.len() as f32).max(332.0);
+        let mut close = false;
         let r = egui::Area::new(egui::Id::new("connected"))
             .order(egui::Order::Foreground)
-            .anchor(Align2::CENTER_BOTTOM, vec2(0.0, 330.0 * (1.0 - ease) - 18.0))
+            .anchor(Align2::CENTER_BOTTOM, vec2(0.0, 90.0 * (1.0 - rise) - 20.0))
             .show(ctx, |ui| {
-                let mut f = m3_card_frame(16.0);
-                f.shadow = egui::epaint::Shadow {
-                    offset: vec2(0.0, 8.0),
-                    blur: 28.0,
-                    spread: 0.0,
-                    color: Color32::from_black_alpha(if p.is_dark { 130 } else { 50 }),
-                };
-                f.show(ui, |ui| {
-                    let w = 108.0 * c.model.battery.len().max(if c.model.mic { 4 } else { 3 }) as f32;
-                    ui.set_width(w);
-                    ui.vertical_centered(|ui| {
-                        ui.label(display_text(&c.name, 16.0, p.on_surface));
-                        ui.label(body_text("Connected", 12.0, p.on_surface_variant));
+                ui.set_opacity(fade);
+                egui::Frame::none()
+                    .fill(p.surface_container)
+                    .stroke(Stroke::new(1.0_f32, color_lerp(p.outline_variant, p.primary, 0.35)))
+                    .rounding(Rounding::same(28.0))
+                    .shadow(egui::epaint::Shadow {
+                        offset: vec2(0.0, 14.0),
+                        blur: 44.0,
+                        spread: 2.0,
+                        color: Color32::from_black_alpha(if p.is_dark { 170 } else { 60 }),
+                    })
+                    .inner_margin(egui::Margin { left: 20.0, right: 20.0, top: 14.0, bottom: 18.0 })
+                    .show(ui, |ui| {
+                        ui.set_width(w);
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let (pic, _) = ui.allocate_exact_size(vec2(w, 150.0), Sense::hover());
+                        crate::ui::art::device(ui.painter(), c.model.kind, pic, p);
+                        let x = Rect::from_center_size(pic.right_top() + vec2(-10.0, 14.0), Vec2::splat(30.0));
+                        close = close_button(ui, x, "close popup");
+                        let (line, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
+                        crate::ui::kit::text_in(ui, line, &c.name, font_bold(19.0), p.on_surface);
+                        ui.add_space(2.0);
+                        let (line, _) = ui.allocate_exact_size(vec2(w, 18.0), Sense::hover());
+                        let g = ui.painter().layout_no_wrap("Connected".into(), font_medium(12.4), p.success);
+                        let left = line.center().x - (g.size().x + 14.0) / 2.0;
+                        ui.painter().circle_filled(Pos2::new(left + 4.0, line.center().y), 4.0, p.success);
+                        ui.painter().galley(
+                            Pos2::new(left + 14.0, line.center().y - g.size().y / 2.0),
+                            g,
+                            p.success,
+                        );
+                        ui.add_space(14.0);
+                        let (row, _) = ui.allocate_exact_size(vec2(w, 98.0), Sense::hover());
+                        ui.painter().rect_filled(
+                            row,
+                            Rounding::same(20.0),
+                            color_lerp(p.surface_container, p.surface_container_high, 0.6),
+                        );
+                        let step = w / cells.len().max(1) as f32;
+                        for (i, cell) in cells.iter().enumerate() {
+                            let r = Rect::from_min_size(
+                                row.min + vec2(step * i as f32, 0.0),
+                                vec2(step, row.height()),
+                            );
+                            if i > 0 {
+                                ui.painter().vline(
+                                    r.left(),
+                                    (r.top() + 26.0)..=(r.bottom() - 26.0),
+                                    Stroke::new(1.0_f32, p.outline_variant),
+                                );
+                            }
+                            // The rings fill while the popup arrives.
+                            crate::ui::kit::battery_ring(ui, r, cell, ((age - 0.15) / 0.7).clamp(0.0, 1.0));
+                        }
                     });
-                    let (r, _) = ui.allocate_exact_size(vec2(w, 146.0), Sense::hover());
-                    crate::ui::art::device(ui.painter(), c.model.kind, r, p);
-                    pages::device::batteries(ui, c.model, &c.state, w);
-                });
             })
             .response;
-        if r.interact(Sense::click()).clicked() {
-            self.popup = Some(Instant::now() - Duration::from_secs_f32(STAY - 0.2));
+        // Stays while the pointer is on it.
+        if r.contains_pointer() && age > 1.0 && age < STAY - OUT {
+            self.popup = Some(Instant::now() - Duration::from_secs_f32(1.0));
         }
-        let moving = k < 1.0;
-        ctx.request_repaint_after(Duration::from_millis(if moving { 12 } else { 100 }));
+        if close {
+            self.popup = Instant::now().checked_sub(Duration::from_secs_f32(STAY - OUT));
+        }
+        let moving = age < 1.0 || age > STAY - OUT;
+        let wait = if moving { 0.012 } else { (STAY - OUT - age).clamp(0.012, 0.2) };
+        ctx.request_repaint_after(Duration::from_secs_f32(wait));
     }
 
     fn dialog(&mut self, ctx: &egui::Context, p: Palette) {
+        let show = ctx.animate_bool_with_time(egui::Id::new("dialog shown"), self.dialog.is_some(), 0.16);
         let Some(d) = &self.dialog else { return };
         let mut done = None;
         egui::Area::new(egui::Id::new("dim"))
@@ -577,27 +607,41 @@ impl RoseApp {
             .fixed_pos(Pos2::ZERO)
             .show(ctx, |ui| {
                 let r = ctx.screen_rect();
-                ui.painter().rect_filled(r, Rounding::ZERO, Color32::from_black_alpha(120));
+                ui.painter().rect_filled(r, Rounding::ZERO, Color32::from_black_alpha((130.0 * show) as u8));
                 if ui.allocate_rect(r, Sense::click()).clicked() {
                     done = Some(false);
                 }
             });
+        let ease = 1.0 - (1.0 - show).powi(3);
         egui::Area::new(egui::Id::new("dialog"))
             .order(egui::Order::Foreground)
-            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 18.0 * (1.0 - ease)))
             .show(ctx, |ui| {
-                m3_card_frame(22.0).show(ui, |ui| {
+                ui.set_opacity(show);
+                let mut f = m3_card_frame(24.0);
+                f.rounding = Rounding::same(28.0);
+                f.shadow = egui::epaint::Shadow {
+                    offset: vec2(0.0, 14.0),
+                    blur: 44.0,
+                    spread: 2.0,
+                    color: Color32::from_black_alpha(if p.is_dark { 170 } else { 60 }),
+                };
+                f.show(ui, |ui| {
                     ui.set_width(390.0);
-                    ui.label(display_text(&d.title, 16.0, p.on_surface));
-                    ui.add_space(6.0);
-                    ui.label(body_text(&d.body, 12.8, p.on_surface_variant));
-                    ui.add_space(16.0);
+                    let col = if d.danger { p.danger } else { p.primary };
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
+                    crate::ui::kit::chip_icon(ui, Icon::Info, r.center(), 44.0, col, 0.15);
+                    ui.add_space(8.0);
+                    ui.label(display_text(&d.title, 18.0, p.on_surface));
+                    ui.add_space(4.0);
+                    ui.label(body_text(&d.body, 13.0, p.on_surface_variant));
+                    ui.add_space(18.0);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let b = if d.danger { m3_danger_button } else { m3_filled_button };
-                        if ui.add(b(d.confirm, vec2(110.0, 36.0), true)).clicked() {
+                        if ui.add(b(d.confirm, vec2(112.0, 38.0), true)).clicked() {
                             done = Some(true);
                         }
-                        if !d.act.is_empty() && ui.add(m3_tonal_button("Cancel", vec2(90.0, 36.0), true)).clicked() {
+                        if !d.act.is_empty() && ui.add(m3_tonal_button("Cancel", vec2(96.0, 38.0), true)).clicked() {
                             done = Some(false);
                         }
                     });
@@ -640,17 +684,13 @@ fn remember_size(ctx: &egui::Context, cfg: &mut Config) {
 }
 
 fn warn_low(c: &mut Conn, toasts: &mut ToastManager) {
-    let s = &c.state;
-    let low = |x: &Option<Cell>| {
-        x.and_then(|x| x.percent.filter(|p| *p <= 20 && *p > 0 && !x.charging))
-    };
-    let parts = if c.model.kind == Kind::Tws {
-        vec![("Left", low(&s.left)), ("Right", low(&s.right))]
-    } else {
-        vec![("Battery", low(&s.case))]
-    };
-    let text: Vec<String> =
-        parts.iter().filter_map(|(n, v)| v.map(|v| format!("{n} {v}%"))).collect();
+    let tws = c.model.kind == Kind::Tws;
+    let text: Vec<String> = pages::device::cells(c.model, &c.state)
+        .iter()
+        // The case of earphones is not worth a warning.
+        .filter(|b| !(tws && b.label == "Case") && !b.charging)
+        .filter_map(|b| b.percent.filter(|p| *p <= 20 && *p > 0).map(|p| format!("{} {p}%", b.label)))
+        .collect();
     if text.is_empty() {
         c.warned = false;
     } else if !std::mem::replace(&mut c.warned, true) {
