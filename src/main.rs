@@ -42,7 +42,7 @@ fn main() -> eframe::Result<()> {
         Some("settings") => app::Page::Settings,
         _ => app::Page::Device,
     };
-    let height = value("--height").flatten().and_then(|h| h.parse().ok()).unwrap_or(720.0);
+    let height = value("--height").flatten().and_then(|h| h.parse().ok()).unwrap_or(680.0);
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -50,6 +50,7 @@ fn main() -> eframe::Result<()> {
             .with_inner_size([900.0, height])
             .with_min_inner_size([760.0, 560.0])
             .with_icon(egui::IconData { rgba: ICON.to_vec(), width: 128, height: 128 }),
+        centered: true,
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
