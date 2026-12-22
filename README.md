@@ -7,18 +7,26 @@ same Material 3 look as SplendidRS. English only, with light, dark and system th
 RoseRS is an independent project. It is not made or supported by ROSESELSA or
 ROSE Technics.
 
+## Install
+
+Download `RoseRS-setup.exe` from the
+[latest release](https://github.com/Mashrafi-Zaman/RoseRS/releases/latest). It needs
+Windows 10 or 11 with Bluetooth, and no administrator rights. Close the ROSELINK app
+first: a device talks to one app at a time.
+
 ## What it does
 
 - Finds ROSE devices nearby, keeps a list of the ones you added, and connects by itself
-- Battery, firmware version, nickname and connection popup
+- Battery with the last known case level, firmware version, nickname and connection popup
 - Noise control with levels, wind reduction, adaptive and extreme modes
-- Equalizer presets with their measured sound curve (Ceramics MK2), ten-band custom curves
-  you can save, bass boost, gain,
-  hearing protection, codec, spatial audio
+- Equalizer presets with their measured sound curve (Ceramics MK2), ten-band
+  custom curves you can save, bass boost, gain, hearing protection, codec, spatial audio
 - Touch, tap and wheel actions, noise control cycle, prompt volume and language
 - Game mode, dual device, in-ear detection, find my device
 - Speaker groups, headset recording mode, and the full microphone panel
-- 54 models
+- 54 models. Only the Ceramics MK2 has been tested on real hardware so far
+
+It does not update firmware. Use the official app for that.
 
 ## Build
 
