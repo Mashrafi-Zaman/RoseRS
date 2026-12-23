@@ -5,6 +5,7 @@ use eframe::egui::{self, vec2, Ui};
 use crate::app::{Act, Acts, Draft};
 use crate::config::{Config, ThemeMode};
 use crate::model::{Kind, Model};
+use crate::pictures;
 use crate::ui::icons::Icon;
 use crate::ui::kit::*;
 use crate::ui::*;
@@ -26,6 +27,21 @@ pub fn show(ui: &mut Ui, cfg: &mut Config, dev: Option<Device>, draft: &mut Draf
         if let Some(i) = choices(ui, "theme", &["Light", "Dark", "System"], sel, 3) {
             cfg.theme_mode = modes[i];
             acts.push(Act::SaveConfig);
+        }
+    });
+    card(ui, |ui| {
+        section(ui, Icon::Device(Kind::Tws), "Connection popup", "Shows the battery level when a device connects");
+        if let Some(v) = toggle(ui, "Show the popup", "At the bottom of the window", Some(cfg.popup)) {
+            cfg.popup = v;
+            acts.push(Act::Watch);
+        }
+        if cfg.popup {
+            separator(ui);
+            let about = "Only the popup opens, at the bottom of the screen. A small helper without a window starts with Windows for this.";
+            if let Some(v) = toggle(ui, "Also when RoseRS is closed", about, Some(cfg.popup_closed)) {
+                cfg.popup_closed = v;
+                acts.push(Act::Watch);
+            }
         }
     });
     card(ui, |ui| match dev {
@@ -66,16 +82,7 @@ fn personal(ui: &mut Ui, cfg: &mut Config, d: &Device, draft: &mut Draft, acts: 
             acts.push(Act::Renamed);
         }
     });
-    separator(ui);
-    if let Some(v) = toggle(
-        ui,
-        "Connection popup",
-        "Shows the battery level when the device connects",
-        Some(cfg.popup),
-    ) {
-        cfg.popup = v;
-        acts.push(Act::SaveConfig);
-    }
+    colors(ui, cfg, d, acts);
     if d.model.kind == Kind::Tws && d.model.noise.as_ref().is_some_and(|n| n.modes.iter().any(|x| x == "anc")) {
         separator(ui);
         if let Some(v) = toggle(
@@ -98,4 +105,33 @@ fn personal(ui: &mut Ui, cfg: &mut Config, d: &Device, draft: &mut Draft, acts: 
     }
     separator(ui);
     fact(ui, "MAC address", &d.key);
+}
+
+/// The colours there are product pictures of.
+fn colors(ui: &mut Ui, cfg: &mut Config, d: &Device, acts: &Acts) {
+    let list = pictures::colors(d.model);
+    if list.len() < 2 {
+        return;
+    }
+    let now = pictures::color_of(d.model, &d.key);
+    separator(ui);
+    let size = vec2(64.0, 52.0);
+    row(ui, "Color", "Picture of the device in this app", (size.x + 8.0) * list.len() as f32, |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        // The row is laid out from the right.
+        for id in list.iter().rev() {
+            let p = palette();
+            let (r, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+            hand_on_hover(&resp);
+            let on = now.as_ref() == Some(id);
+            let line = if on { p.primary } else { p.outline_variant };
+            let fill = if on || resp.hovered() { p.surface_container_highest } else { p.surface_container_high };
+            ui.painter().rect(r, 14.0, fill, egui::Stroke::new(if on { 2.0_f32 } else { 1.0 }, line));
+            pictures::draw_color(ui.painter(), id, r.shrink(8.0));
+            if resp.clicked() && !on {
+                cfg.colors.insert(d.key.clone(), id.clone());
+                acts.push(Act::SaveConfig);
+            }
+        }
+    });
 }

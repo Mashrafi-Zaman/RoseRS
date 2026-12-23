@@ -8,10 +8,18 @@ use eframe::egui::epaint::EllipseShape;
 
 use super::icons::arc;
 use super::{color_lerp, Palette};
-use crate::model::Kind;
+use crate::model::{Kind, Model};
+use crate::pictures::{self, View};
+
+/// What to show: a kind of device, or a certain one with its real picture if there is one.
+#[derive(Clone, Copy)]
+pub enum Art<'a> {
+    Kind(Kind),
+    Device(&'a Model, &'a str, View),
+}
 
 /// Draws a device in `r` with a soft glow behind it.
-pub fn device(p: &Painter, kind: Kind, r: Rect, pal: Palette) {
+pub fn device(p: &Painter, art: Art, r: Rect, pal: Palette) {
     let c = r.center();
     let mut glow = Mesh::default();
     let (rx, ry) = (r.width() * 0.5, r.height() * 0.5);
@@ -31,11 +39,22 @@ pub fn device(p: &Painter, kind: Kind, r: Rect, pal: Palette) {
         glow.add_triangle(m, n + 1, m + 1);
     }
     p.add(Shape::mesh(glow));
-    figure(p, kind, r, pal);
+    figure(p, art, r, pal);
 }
 
-/// Draws a device centred in `r`, about 210 × 130 points.
-pub fn figure(p: &Painter, kind: Kind, r: Rect, pal: Palette) {
+/// Draws a device centred in `r`, the drawings about 210 × 130 points.
+pub fn figure(p: &Painter, art: Art, r: Rect, pal: Palette) {
+    let kind = match art {
+        Art::Kind(k) => k,
+        Art::Device(m, key, view) => {
+            let h = (r.height() - 8.0).min(132.0);
+            let room = Rect::from_center_size(r.center(), vec2(r.width().min(if view == View::Pair { 270.0 } else { 230.0 }) - 16.0, h));
+            if pictures::draw(p, m, key, view, room) {
+                return;
+            }
+            m.kind
+        }
+    };
     let c = r.center();
     let base = if pal.is_dark { Color32::from_rgb(66, 76, 104) } else { Color32::from_rgb(214, 222, 238) };
     let tone = |t: f32| color_lerp(base, Color32::WHITE, t);

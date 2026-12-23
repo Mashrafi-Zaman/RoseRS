@@ -11,13 +11,14 @@ use eframe::egui::{
 
 use crate::config::{Config, Saved};
 use crate::link::{mac_text, Found, Link, Msg, ScanHandle, Target, Via, Waker};
-use crate::model::{by_id, Kind, Model, Slot};
+use crate::model::{by_id, Kind, Model};
 use crate::pages::{self, connect::Pane};
+use crate::popup::{self, motion, OUT, STAY};
 use crate::proto::{Ack, Cell, Cmd, Event, MicCmd, MicEvent};
 use crate::state::State;
 use crate::system::flash_window;
 use crate::ui::icons::{self, Icon};
-use crate::ui::kit::{badge, close_button};
+use crate::ui::kit::badge;
 use crate::ui::toast::{ToastKind, ToastManager};
 use crate::ui::*;
 
@@ -87,6 +88,8 @@ pub enum Act {
     Tell(String, String),
     Disconnect,
     SaveConfig,
+    /// The popup settings changed.
+    Watch,
     /// The nickname changed.
     Renamed,
     DeletePreset(usize),
@@ -148,6 +151,7 @@ pub struct RoseApp {
     dialog: Option<Dialog>,
     /// The connection popup and when it appeared.
     popup: Option<Instant>,
+    minimized: bool,
     toasts: ToastManager,
     logo: TextureHandle,
     titlebar_dark: Option<bool>,
@@ -156,6 +160,7 @@ pub struct RoseApp {
 impl RoseApp {
     pub fn new(cc: &eframe::CreationContext<'_>, config: Config) -> Self {
         install_fonts(&cc.egui_ctx);
+        crate::pictures::set_chosen(&config.colors);
         sync_theme(&cc.egui_ctx, config.theme_mode);
         let ctx = cc.egui_ctx.clone();
         let wake: Waker = Arc::new(move || ctx.request_repaint());
@@ -176,6 +181,7 @@ impl RoseApp {
             eq_due: None,
             dialog: None,
             popup: None,
+            minimized: false,
             toasts: ToastManager::default(),
             logo,
             titlebar_dark: None,
@@ -193,7 +199,7 @@ impl RoseApp {
         self.eq_due = None;
         self.popup = None;
         let key = saved.key();
-        let has_case = model.kind == Kind::Tws && model.battery.contains(&Slot::C);
+        let has_case = popup::has_case(model);
         let known = saved.bt_mac.and_then(|m| self.config.cases.get(&mac_text(m)));
         let state = State {
             has_case,
@@ -282,6 +288,8 @@ impl RoseApp {
             match m {
                 Msg::Open(via) => {
                     c.via = Some(via);
+                    // ROSELINK may have saved pictures of it since.
+                    crate::pictures::refresh();
                     if c.model.mic {
                         c.link.send(Cmd::Mic(MicCmd::Meter(true)));
                     }
@@ -320,7 +328,11 @@ impl RoseApp {
                     if matches!(ev, Event::Battery { .. } | Event::Mic(MicEvent::Battery(_))) {
                         warn_low(c, &mut self.toasts);
                         if !std::mem::replace(&mut c.greeted, true) && self.config.popup {
-                            self.popup = Some(Instant::now());
+                            if self.minimized {
+                                popup::Card::new(c.model, &c.key, &c.name, &c.state).show();
+                            } else {
+                                self.popup = Some(Instant::now());
+                            }
                         }
                         let case = c.state.case.and_then(|x| x.percent).filter(|_| !c.state.case_old);
                         if let (true, Some(p), Some(m)) = (has_case(c), case, c.saved.bt_mac) {
@@ -398,7 +410,14 @@ impl RoseApp {
                 self.popup = None;
                 self.page = Page::Device;
             }
-            Act::SaveConfig => self.config.save(),
+            Act::SaveConfig => {
+                self.config.save();
+                crate::pictures::set_chosen(&self.config.colors);
+            }
+            Act::Watch => {
+                self.config.save();
+                crate::system::watch_connections(self.config.watches());
+            }
             Act::Renamed => {
                 self.config.save();
                 if let Some(c) = &mut self.conn {
@@ -516,84 +535,21 @@ impl RoseApp {
 
     /// Slides in when a device connects and leaves by itself.
     fn connected_popup(&mut self, ctx: &egui::Context, p: Palette) {
-        const STAY: f32 = 5.0;
-        const OUT: f32 = 0.22;
         let (Some(at), Some(c)) = (self.popup, &self.conn) else { return };
         let age = at.elapsed().as_secs_f32();
         if age > STAY || self.dialog.is_some() {
             self.popup = None;
             return;
         }
-        // Comes in with a small overshoot, leaves straight.
-        let (rise, fade) = if age > STAY - OUT {
-            let t = ((STAY - age) / OUT).clamp(0.0, 1.0);
-            (t * t, t)
-        } else {
-            let t = (age / 0.42).min(1.0) - 1.0;
-            (1.0 + 2.2 * t * t * t + 1.2 * t * t, (age / 0.2).min(1.0))
-        };
+        let (rise, fade) = motion(age);
         let cells = pages::device::cells(c.model, &c.state);
-        let w = (104.0 * cells.len() as f32).max(332.0);
         let mut close = false;
         let r = egui::Area::new(egui::Id::new("connected"))
             .order(egui::Order::Foreground)
             .anchor(Align2::CENTER_BOTTOM, vec2(0.0, 90.0 * (1.0 - rise) - 20.0))
             .show(ctx, |ui| {
                 ui.set_opacity(fade);
-                egui::Frame::none()
-                    .fill(p.surface_container)
-                    .stroke(Stroke::new(1.0_f32, color_lerp(p.outline_variant, p.primary, 0.35)))
-                    .rounding(Rounding::same(28.0))
-                    .shadow(egui::epaint::Shadow {
-                        offset: vec2(0.0, 14.0),
-                        blur: 44.0,
-                        spread: 2.0,
-                        color: Color32::from_black_alpha(if p.is_dark { 170 } else { 60 }),
-                    })
-                    .inner_margin(egui::Margin { left: 20.0, right: 20.0, top: 14.0, bottom: 18.0 })
-                    .show(ui, |ui| {
-                        ui.set_width(w);
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        let (pic, _) = ui.allocate_exact_size(vec2(w, 150.0), Sense::hover());
-                        crate::ui::art::device(ui.painter(), c.model.kind, pic, p);
-                        let x = Rect::from_center_size(pic.right_top() + vec2(-10.0, 14.0), Vec2::splat(30.0));
-                        close = close_button(ui, x, "close popup");
-                        let (line, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
-                        crate::ui::kit::text_in(ui, line, &c.name, font_bold(19.0), p.on_surface);
-                        ui.add_space(2.0);
-                        let (line, _) = ui.allocate_exact_size(vec2(w, 18.0), Sense::hover());
-                        let g = ui.painter().layout_no_wrap("Connected".into(), font_medium(12.4), p.success);
-                        let left = line.center().x - (g.size().x + 14.0) / 2.0;
-                        ui.painter().circle_filled(Pos2::new(left + 4.0, line.center().y), 4.0, p.success);
-                        ui.painter().galley(
-                            Pos2::new(left + 14.0, line.center().y - g.size().y / 2.0),
-                            g,
-                            p.success,
-                        );
-                        ui.add_space(14.0);
-                        let (row, _) = ui.allocate_exact_size(vec2(w, 98.0), Sense::hover());
-                        ui.painter().rect_filled(
-                            row,
-                            Rounding::same(20.0),
-                            color_lerp(p.surface_container, p.surface_container_high, 0.6),
-                        );
-                        let step = w / cells.len().max(1) as f32;
-                        for (i, cell) in cells.iter().enumerate() {
-                            let r = Rect::from_min_size(
-                                row.min + vec2(step * i as f32, 0.0),
-                                vec2(step, row.height()),
-                            );
-                            if i > 0 {
-                                ui.painter().vline(
-                                    r.left(),
-                                    (r.top() + 26.0)..=(r.bottom() - 26.0),
-                                    Stroke::new(1.0_f32, p.outline_variant),
-                                );
-                            }
-                            // The rings fill while the popup arrives.
-                            crate::ui::kit::battery_ring(ui, r, cell, ((age - 0.15) / 0.7).clamp(0.0, 1.0));
-                        }
-                    });
+                close = popup::body(ui, p, c.model, &c.key, &c.name, &cells, age);
             })
             .response;
         // Stays while the pointer is on it.
@@ -603,9 +559,7 @@ impl RoseApp {
         if close {
             self.popup = Instant::now().checked_sub(Duration::from_secs_f32(STAY - OUT));
         }
-        let moving = age < 1.0 || age > STAY - OUT;
-        let wait = if moving { 0.012 } else { (STAY - OUT - age).clamp(0.012, 0.2) };
-        ctx.request_repaint_after(Duration::from_secs_f32(wait));
+        ctx.request_repaint_after(popup::next_frame(age));
     }
 
     fn dialog(&mut self, ctx: &egui::Context, p: Palette) {
@@ -716,6 +670,7 @@ impl eframe::App for RoseApp {
             crate::system::apply_dwm_titlebar_theme(p.is_dark);
             self.titlebar_dark = Some(p.is_dark);
         }
+        self.minimized = ctx.input(|i| i.viewport().minimized) == Some(true);
         let devices = self.scan.devices();
         self.receive();
         self.auto_connect(&devices);

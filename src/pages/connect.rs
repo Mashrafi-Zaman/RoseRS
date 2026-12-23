@@ -8,6 +8,8 @@ use eframe::egui::{self, pos2, vec2, Align2, Rect, Sense, Stroke, Ui};
 use crate::app::{Act, Acts, Dialog};
 use crate::config::Saved;
 use crate::link::{mac_text, Found};
+use crate::pictures::View as Side;
+use crate::ui::art::{self, Art};
 use crate::model::{by_id, models, Kind, Model};
 use crate::ui::icons::{arc, paint, Icon};
 use crate::ui::kit::*;
@@ -88,7 +90,7 @@ fn welcome(ui: &mut Ui, acts: &Acts) {
         ui.vertical_centered(|ui| {
             ui.add_space(18.0);
             let (r, _) = ui.allocate_exact_size(vec2(340.0, 190.0), Sense::hover());
-            art::device(ui.painter(), Kind::Tws, r, p);
+            art::device(ui.painter(), Art::Kind(Kind::Tws), r, p);
             ui.add_space(10.0);
             ui.label(display_text("Add your first device", 20.0, p.on_surface));
             ui.label(body_text(
@@ -122,7 +124,7 @@ fn grid(ui: &mut Ui, n: usize, mut add: impl FnMut(&mut Ui, usize, egui::Vec2)) 
 }
 
 /// A device as a large button: (clicked, remove clicked).
-fn tile(ui: &mut Ui, size: egui::Vec2, key: &str, kind: Kind, name: &str, busy: bool, state: &str, remove: bool) -> (bool, bool) {
+fn tile(ui: &mut Ui, size: egui::Vec2, key: &str, model: &str, name: &str, busy: bool, state: &str, remove: bool) -> (bool, bool) {
     let p = palette();
     let (r, _) = ui.allocate_exact_size(size, Sense::hover());
     let resp = ui.interact(r, ui.id().with(("device", key)), Sense::click());
@@ -137,7 +139,8 @@ fn tile(ui: &mut Ui, size: egui::Vec2, key: &str, kind: Kind, name: &str, busy: 
         Stroke::new(1.0 + 0.4 * h, color_lerp(p.outline_variant, p.primary, h)),
     );
     let pic = Rect::from_min_max(r.min + vec2(6.0, 8.0), pos2(r.right() - 6.0, r.top() + 146.0));
-    art::device(ui.painter(), kind, pic, p);
+    let art = by_id(model).map_or(Art::Kind(Kind::Tws), |m| Art::Device(m, key, Side::Whole));
+    art::device(ui.painter(), art, pic, p);
     let line = |y: f32| Rect::from_center_size(pos2(r.center().x, r.bottom() - y), vec2(r.width() - 28.0, 18.0));
     text_in(ui, line(44.0), name, font_bold(14.0), p.on_surface);
     if busy {
@@ -186,10 +189,9 @@ fn mine(ui: &mut Ui, v: &View, acts: &Acts) {
             }
             return;
         };
-        let kind = by_id(&d.model).map_or(Kind::Tws, |m| m.kind);
         let busy = v.connecting == Some(key.as_str());
         let state = if busy { "Connecting" } else { "Connect" };
-        match tile(ui, size, key, kind, name, busy, state, true) {
+        match tile(ui, size, key, &d.model, name, busy, state, true) {
             (_, true) => acts.push(Act::Ask(Dialog {
                 title: format!("Remove {name}?"),
                 body: "Its nickname and other data in this app are deleted. To control it again, add it again.".into(),
@@ -322,7 +324,7 @@ fn spot(ui: &mut Ui, r: Rect, key: &str, m: &Model, d: &Found, name: &str, busy:
             let a = (now as f32 * 0.9).fract() * TAU;
             arc(ui.painter(), c, disc, a, a + 1.4, Stroke::new(3.5_f32, p.primary));
         }
-        art::figure(ui.painter(), m.kind, Rect::from_center_size(c, vec2(190.0, 130.0)), p);
+        art::figure(ui.painter(), Art::Device(m, key, Side::Whole), Rect::from_center_size(c, vec2(166.0, 130.0)), p);
         let line = |y: f32, h: f32| Rect::from_center_size(pos2(r.center().x, r.top() + y), vec2(r.width() - 20.0, h));
         text_in(ui, line(236.0, 22.0), name, font_bold(16.0), p.on_surface);
         let state = if d.active { "Ready to connect" } else { "Nearby" };

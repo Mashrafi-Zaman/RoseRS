@@ -67,7 +67,7 @@ fn radio_present() -> bool {
 }
 
 /// Remembered devices, without starting an inquiry.
-fn paired() -> Vec<Found> {
+pub fn paired() -> Vec<Found> {
     let mut out = Vec::new();
     unsafe {
         let mut p: BLUETOOTH_DEVICE_SEARCH_PARAMS = zeroed();

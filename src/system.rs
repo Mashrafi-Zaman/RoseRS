@@ -7,9 +7,17 @@ mod imp {
     use std::ptr;
 
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND};
-    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::System::Registry::{
+        RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD,
+    };
+    use windows_sys::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    use windows_sys::Win32::UI::Shell::{
+        SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, FlashWindow, SetForegroundWindow, ShowWindow, SW_RESTORE,
+        FindWindowW, FlashWindow, SetForegroundWindow, ShowWindow, SystemParametersInfoW, SPI_GETWORKAREA,
+        SW_RESTORE,
     };
 
     use super::TITLE;
@@ -91,6 +99,68 @@ mod imp {
         }
     }
 
+    fn mutex_name(what: &str) -> Vec<u16> {
+        wide(&format!("Local\\RoseRS_{what}"))
+    }
+
+    /// Held while the process lives. None when another process holds it.
+    pub fn lock(what: &str) -> Option<Instance> {
+        unsafe {
+            let h = CreateMutexW(ptr::null(), 0, mutex_name(what).as_ptr());
+            if !h.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
+                CloseHandle(h);
+                return None;
+            }
+            Some(Instance(h))
+        }
+    }
+
+    /// The app's window is open, in this process or another one.
+    pub fn app_is_open() -> bool {
+        unsafe {
+            let h = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, mutex_name("SingleInstance").as_ptr());
+            !h.is_null() && CloseHandle(h) != 0
+        }
+    }
+
+    /// A game or a presentation fills the screen.
+    pub fn fullscreen() -> bool {
+        let mut s = 0;
+        let ok = unsafe { SHQueryUserNotificationState(&mut s) } == 0;
+        ok && matches!(s, QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+    }
+
+    /// Middle of the lower edge of the main screen above the taskbar, in pixels.
+    pub fn work_area_bottom() -> Option<[f32; 2]> {
+        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut RECT as *mut _, 0) };
+        (ok != 0).then_some([(r.left + r.right) as f32 / 2.0, r.bottom as f32])
+    }
+
+    /// Starts another process of this program.
+    pub fn start_self(args: &[&str]) {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).args(args).spawn();
+        }
+    }
+
+    /// Starts the helper with Windows, or no longer.
+    pub fn autostart(on: bool) {
+        let (key, name) = (wide(r"Software\Microsoft\Windows\CurrentVersion\Run"), wide(TITLE));
+        unsafe {
+            match std::env::current_exe() {
+                Ok(exe) if on => {
+                    let v = wide(&format!("\"{}\" --watch", exe.display()));
+                    let size = v.len() as u32 * 2;
+                    RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, v.as_ptr().cast(), size);
+                }
+                _ => {
+                    RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr());
+                }
+            }
+        }
+    }
+
     pub fn open_bluetooth_settings() {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -113,6 +183,29 @@ mod imp {
         Some(Instance)
     }
     pub fn open_bluetooth_settings() {}
+    pub fn lock(_: &str) -> Option<Instance> {
+        Some(Instance)
+    }
+    pub fn app_is_open() -> bool {
+        false
+    }
+    pub fn fullscreen() -> bool {
+        false
+    }
+    pub fn work_area_bottom() -> Option<[f32; 2]> {
+        None
+    }
+    pub fn start_self(_: &[&str]) {}
+    pub fn autostart(_: bool) {}
 }
 
 pub use imp::*;
+
+/// Turns waiting for connections while the app is closed on or off.
+pub fn watch_connections(on: bool) {
+    autostart(on);
+    if on {
+        // Does nothing when it is running already; it ends by itself when turned off.
+        start_self(&["--watch"]);
+    }
+}

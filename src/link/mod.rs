@@ -57,6 +57,14 @@ pub enum Msg {
 }
 
 /// Lets background threads wake the window.
+/// Addresses of the devices Windows is connected to.
+pub fn active_devices() -> Vec<u64> {
+    #[cfg(windows)]
+    return win::paired().into_iter().filter(|d| d.active).filter_map(|d| d.bt_mac).collect();
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 pub fn mac_text(m: u64) -> String {

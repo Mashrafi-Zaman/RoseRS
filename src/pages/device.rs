@@ -5,6 +5,7 @@ use eframe::egui::{self, vec2, Align, Layout, Rect, Sense, Ui, UiBuilder};
 use crate::app::{Act, Acts, Conn};
 use crate::link::Via;
 use crate::model::{Codec, Kind, Model, NoiseSpec, Proto, Slot};
+use crate::pictures::View;
 use crate::proto::*;
 use crate::state::State;
 use crate::ui::icons::Icon;
@@ -71,7 +72,7 @@ fn hero(ui: &mut Ui, c: &Conn, acts: &Acts) {
     card(ui, |ui| {
         let (top, _) = ui.allocate_exact_size(vec2(ui.available_width(), 148.0), Sense::hover());
         let split = top.left() + (top.width() * 0.42).min(300.0);
-        art::device(ui.painter(), m.kind, top.with_max_x(split), p);
+        art::device(ui.painter(), art::Art::Device(m, &c.key, View::Pair), top.with_max_x(split), p);
         let text = Rect::from_min_max(egui::pos2(split + 14.0, top.top() + 14.0), top.max);
         let mut side = ui.new_child(UiBuilder::new().max_rect(text).layout(Layout::top_down(Align::Min)));
         {

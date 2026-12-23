@@ -44,6 +44,10 @@ pub struct Config {
     pub theme_mode: ThemeMode,
     /// Message with the battery level when a device connects.
     pub popup: bool,
+    /// Also while the app is closed.
+    pub popup_closed: bool,
+    /// Colour of the product picture, per Bluetooth address.
+    pub colors: BTreeMap<String, String>,
     /// Devices that may use noise cancelling with one earphone.
     pub single_anc: BTreeSet<String>,
     /// Names given by the user, per Bluetooth address.
@@ -67,6 +71,8 @@ impl Default for Config {
         Self {
             theme_mode: ThemeMode::System,
             popup: true,
+            popup_closed: true,
+            colors: BTreeMap::new(),
             single_anc: BTreeSet::new(),
             names: BTreeMap::new(),
             window: None,
@@ -84,6 +90,11 @@ fn path() -> Option<PathBuf> {
 }
 
 impl Config {
+    /// The popup is wanted while the app is closed.
+    pub fn watches(&self) -> bool {
+        self.popup && self.popup_closed
+    }
+
     pub fn load() -> Config {
         let Some(p) = path() else { return Config::default() };
         let read = |p: &PathBuf| {
@@ -112,6 +123,7 @@ impl Config {
     pub fn forget(&mut self, key: &str) {
         self.devices.retain(|x| x.key() != key);
         self.names.remove(key);
+        self.colors.remove(key);
         self.cases.remove(key);
         self.case_times.remove(key);
         self.single_anc.remove(key);

@@ -1,6 +1,6 @@
 [package]
 name = "rose-rs"
-version = "1.2.3"
+version = "1.3.0"
 edition = "2021"
 description = "Unofficial native controller for ROSESELSA / ROSE Technics earphones, headphones, speakers and microphones"
 
@@ -13,6 +13,7 @@ eframe = { version = "0.29.1", default-features = false, features = ["default_fo
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 dirs = "6.0.0"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59.0", features = [
@@ -22,6 +23,8 @@ windows-sys = { version = "0.59.0", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows = { version = "0.58.0", features = [

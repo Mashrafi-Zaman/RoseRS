@@ -7,6 +7,8 @@ mod diag;
 mod link;
 mod model;
 mod pages;
+mod pictures;
+mod popup;
 mod proto;
 mod state;
 mod system;
@@ -26,10 +28,21 @@ fn main() -> eframe::Result<()> {
         diag::run(v.and_then(|s| s.parse().ok()).unwrap_or(12));
         return Ok(());
     }
+    match (value("--popup").flatten(), value("--card").flatten()) {
+        (Some(address), _) => return popup::run(address),
+        (_, Some(card)) => return popup::run_card(card),
+        _ => {}
+    }
+    if value("--watch").is_some() {
+        popup::watch();
+        return Ok(());
+    }
     let Some(_instance) = system::single_instance() else { return Ok(()) };
 
     #[cfg_attr(not(debug_assertions), allow(unused_mut))]
     let mut config = config::Config::load();
+    #[cfg(not(debug_assertions))]
+    system::watch_connections(config.watches());
     let mut size = config.window.unwrap_or([900.0, 700.0]);
     // Development builds can open a pretend device: `--sample MODEL_ID --page sound --theme light`.
     #[cfg(debug_assertions)]
