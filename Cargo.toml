@@ -1,6 +1,6 @@
 [package]
 name = "rose-rs"
-version = "1.3.1"
+version = "1.3.2"
 edition = "2021"
 description = "Unofficial native controller for ROSESELSA / ROSE Technics earphones, headphones, speakers and microphones"
 

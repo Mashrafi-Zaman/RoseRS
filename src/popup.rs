@@ -298,6 +298,11 @@ impl eframe::App for Window {
             }
             if !matches!(got, Err(TryRecvError::Empty)) {
                 self.news = None;
+                // The app was opened meanwhile and shows its own.
+                if !matches!(got, Ok(Some(_))) && system::app_is_open() {
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                    return;
+                }
             }
             // Waits for the levels, then stays long enough to read them.
             if age > 1.0 {

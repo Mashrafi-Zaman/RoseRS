@@ -353,7 +353,11 @@ impl RoseApp {
             let c = self.conn.take().unwrap();
             self.eq_due = None;
             self.popup = None;
-            self.dialog = None;
+            // A question about the device has no point any more. One asked while a
+            // connection was only being tried is about something else.
+            if c.via.is_some() {
+                self.dialog = None;
+            }
             self.next_try = Instant::now() + Duration::from_secs(5);
             if why.is_empty() {
                 return;
@@ -376,6 +380,9 @@ impl RoseApp {
                     self.draft.eq = None;
                 }
                 if let Some(c) = &mut self.conn {
+                    if cmd == Cmd::GroupScan {
+                        c.state.group.found.clear();
+                    }
                     for ev in State::expected(&cmd, c.model) {
                         c.state.apply(&ev);
                     }
@@ -397,6 +404,8 @@ impl RoseApp {
                 self.ask_help();
             }
             Act::Remove(key) => {
+                // An attempt that succeeds later would add it again.
+                self.conn.take_if(|c| c.key == key);
                 self.config.forget(&key);
                 self.config.save();
             }
@@ -461,6 +470,10 @@ impl RoseApp {
                     ui.label(display_text("RoseRS", 13.5, p.on_surface));
                 });
                 ui.add_space(18.0);
+                // Not reachable with the keyboard behind a question either.
+                if self.dialog.is_some() {
+                    ui.disable();
+                }
                 let kind = self.conn.as_ref().map_or(Kind::Tws, |c| c.model.kind);
                 for (page, label, icon) in [
                     (Page::Device, "Device", Icon::Device(kind)),
@@ -572,7 +585,7 @@ impl RoseApp {
             .show(ctx, |ui| {
                 let r = ctx.screen_rect();
                 ui.painter().rect_filled(r, Rounding::ZERO, Color32::from_black_alpha((130.0 * show) as u8));
-                if ui.allocate_rect(r, Sense::click()).clicked() {
+                if ui.allocate_rect(r, Sense { focusable: false, ..Sense::click() }).clicked() {
                     done = Some(false);
                 }
             });
@@ -602,18 +615,32 @@ impl RoseApp {
                     ui.add_space(18.0);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let b = if d.danger { m3_danger_button } else { m3_filled_button };
-                        if ui.add(b(d.confirm, vec2(112.0, 38.0), true)).clicked() {
-                            done = Some(true);
+                        let mut button = |b, ok| {
+                            let r = ui.add(b);
+                            if r.has_focus() {
+                                let line = Stroke::new(2.0_f32, p.on_surface);
+                                ui.painter().rect_stroke(r.rect.expand(3.0), Rounding::same(22.0), line);
+                            }
+                            if r.clicked() {
+                                done = Some(ok);
+                            }
+                            r
+                        };
+                        let first = button(b(d.confirm, vec2(112.0, 38.0), true), true);
+                        if !d.act.is_empty() {
+                            button(m3_tonal_button("Cancel", vec2(96.0, 38.0), true), false);
                         }
-                        if !d.act.is_empty() && ui.add(m3_tonal_button("Cancel", vec2(96.0, 38.0), true)).clicked() {
-                            done = Some(false);
+                        // The switched-off page behind takes the first Tab otherwise.
+                        if ui.input(|i| i.key_pressed(egui::Key::Tab)) && ui.memory(|m| m.focused().is_none()) {
+                            first.request_focus();
                         }
                     });
                 });
             });
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             done = Some(false);
-        } else if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && !d.danger {
+        } else if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && !d.danger && show >= 1.0 && done.is_none() {
+            // Not by the key press that opened it, and not when Enter chose "Cancel".
             done = Some(true);
         }
         if let Some(ok) = done {

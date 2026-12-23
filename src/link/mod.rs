@@ -56,7 +56,6 @@ pub enum Msg {
     Closed(String),
 }
 
-/// Lets background threads wake the window.
 /// Addresses of the devices Windows is connected to.
 pub fn active_devices() -> Vec<u64> {
     #[cfg(windows)]
@@ -65,6 +64,7 @@ pub fn active_devices() -> Vec<u64> {
     Vec::new()
 }
 
+/// Lets background threads wake the window.
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 pub fn mac_text(m: u64) -> String {
@@ -475,7 +475,8 @@ impl ScanHandle {
         let s = self.0.lock().unwrap();
         s.heard
             .iter()
-            .filter(|h| h.at.elapsed() < FORGET && (h.bt_mac == bt || h.model == model))
+            // One of the same model with another address belongs to somebody else.
+            .filter(|h| h.at.elapsed() < FORGET && (h.bt_mac == bt || h.bt_mac.is_none() && h.model == model))
             .max_by_key(|h| h.bt_mac == bt)
             .map(|h| h.ble_mac)
     }
@@ -593,6 +594,20 @@ mod tests {
         assert_eq!(routes(&t, &scan, &stop), [Route::Ble(6), Route::Spp(5)]);
         t.model = crate::model::by_id("CERAMICS").unwrap();
         assert_eq!(routes(&t, &scan, &stop), [Route::Ble(6)]);
+    }
+
+    #[test]
+    fn another_device_of_the_same_model_is_left_alone() {
+        let scan = ScanHandle::default();
+        let hear = |ble_mac, bt_mac| {
+            scan.heard(Heard { ble_mac, bt_mac, model: "MOKA", name: String::new(), at: Instant::now() });
+        };
+        hear(80, Some(8));
+        assert_eq!(scan.ble_for(Some(7), "MOKA"), None);
+        hear(90, None);
+        assert_eq!(scan.ble_for(Some(7), "MOKA"), Some(90));
+        hear(70, Some(7));
+        assert_eq!(scan.ble_for(Some(7), "MOKA"), Some(70));
     }
 
     #[test]

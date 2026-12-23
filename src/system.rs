@@ -16,8 +16,8 @@ mod imp {
         SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, FlashWindow, SetForegroundWindow, ShowWindow, SystemParametersInfoW, SPI_GETWORKAREA,
-        SW_RESTORE,
+        FindWindowW, FlashWindow, IsIconic, SetForegroundWindow, ShowWindow, SystemParametersInfoW,
+        SPI_GETWORKAREA, SW_RESTORE,
     };
 
     use super::TITLE;
@@ -90,7 +90,10 @@ mod imp {
             if !h.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
                 CloseHandle(h);
                 if let Some(w) = window() {
-                    ShowWindow(w, SW_RESTORE);
+                    // A maximised window keeps its size.
+                    if IsIconic(w) != 0 {
+                        ShowWindow(w, SW_RESTORE);
+                    }
                     SetForegroundWindow(w);
                 }
                 return None;
@@ -139,9 +142,13 @@ mod imp {
 
     /// Starts another process of this program.
     pub fn start_self(args: &[&str]) {
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).args(args).spawn();
+        let Ok(exe) = std::env::current_exe() else { return };
+        let mut c = std::process::Command::new(exe);
+        // The folder this was started from must not stay in use.
+        if let Some(d) = std::env::var_os("SystemRoot") {
+            c.current_dir(d);
         }
+        let _ = c.args(args).spawn();
     }
 
     /// Starts the helper with Windows, or no longer.

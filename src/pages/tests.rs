@@ -182,3 +182,52 @@ fn case_battery_explains_itself() {
     s.case = Some(crate::proto::Cell { percent: Some(60), charging: true });
     assert_eq!(tell(&s), "Level now: 60%\nThe case is charging\nUpdated: 1 Jan 2026, 10:05");
 }
+
+/// Small random numbers, the same in every run.
+struct Dice(u64);
+
+impl Dice {
+    fn next(&mut self) -> u8 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 24) as u8
+    }
+}
+
+/// Whatever a device sends, nothing may crash: noise, and real frames with wrong values.
+#[test]
+fn nonsense_from_a_device_is_harmless() {
+    use crate::proto::Wire;
+    let mut d = Dice(0x5EED_1234_ABCD);
+    for m in models().iter().filter(|m| m.supported()) {
+        let mut s = State::default();
+        let mut wire = Wire::new(m);
+        for _ in 0..3000 {
+            let mut f: Vec<u8> = (0..d.next() % 40).map(|_| d.next()).collect();
+            if d.next() % 4 > 0 {
+                // Values of the current protocol with a valid frame around them, after a pause.
+                wire.drop_partial();
+                let n = d.next() % 14;
+                let mut p = vec![0xDD, d.next(), n + 1, if d.next() % 2 > 0 { d.next() % 0x50 } else { d.next() }];
+                let small = d.next() % 2 > 0;
+                p.extend((0..n).map(|_| if small { d.next() % 12 } else { d.next() }));
+                p.push(p.iter().fold(0u8, |a, b| a.wrapping_add(*b)));
+                p.push(0xAA);
+                f = p;
+            }
+            for ev in wire.feed(&f) {
+                s.apply(&ev);
+            }
+        }
+        // The frames did get through.
+        assert!(m.proto != crate::model::Proto::V2 || m.mic || s.hearing.is_some(), "{}", m.id);
+        for page in 0..3 {
+            let ctx = context();
+            for _ in 0..2 {
+                draw(&ctx, m, &s, page, 760.0, vec![]);
+            }
+        }
+        pages::device::cells(m, &s);
+    }
+}
