@@ -1,7 +1,7 @@
 [Setup]
 AppId={{7C1B5E0A-93D4-4F0E-A6B1-2E8D5B7F4C31}
 AppName=RoseRS
-AppVersion=1.2.2
+AppVersion=1.2.3
 AppPublisher=RoseRS
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -11,9 +11,8 @@ DefaultGroupName=RoseRS
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
-; Always ask "for me only" or "for all users", also when RoseRS is already installed.
-UsePreviousPrivileges=no
-CloseApplications=yes
+; A new install asks "for me only" or "for all users"; an update keeps that choice.
+CloseApplications=no
 OutputDir=dist
 OutputBaseFilename=RoseRS-setup
 SetupIconFile=assets\rose.ico
@@ -39,40 +38,27 @@ Name: "{autodesktop}\RoseRS"; Filename: "{app}\RoseRS.exe"; Tasks: desktopicon
 Filename: "{app}\RoseRS.exe"; Description: "{cm:LaunchProgram,RoseRS}"; Flags: nowait postinstall skipifsilent
 
 [Code]
-const
-  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7C1B5E0A-93D4-4F0E-A6B1-2E8D5B7F4C31}_is1';
-
-{ A value of the copy installed the other way: for this user while installing for all, or for all while installing for this user. }
-function OtherCopy(const Name: String): String;
+{ Asks RoseRS to close, then ends it if it is still running. }
+procedure StopRunningRoseRS();
 var
-  Root: Integer;
-begin
-  if IsAdminInstallMode then
-    Root := HKCU
-  else
-    Root := HKLM;
-  if not RegQueryStringValue(Root, UninstallKey, Name, Result) then
-    Result := '';
-end;
-
-procedure RegisterExtraCloseApplicationsResources;
-var
-  Dir: String;
-begin
-  Dir := OtherCopy('InstallLocation');
-  if Dir <> '' then
-    RegisterExtraCloseApplicationsResource(False, AddBackslash(Dir) + 'RoseRS.exe');
-end;
-
-{ Leaves one copy only. Settings are in the user profile and stay. }
-procedure CurStepChanged(CurStep: TSetupStep);
-var
-  Uninstaller: String;
   Code: Integer;
 begin
-  if CurStep <> ssPostInstall then
-    exit;
-  Uninstaller := RemoveQuotes(OtherCopy('UninstallString'));
-  if (Uninstaller <> '') and FileExists(Uninstaller) then
-    Exec(Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM RoseRS.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if Code = 0 then
+    Sleep(1500);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM RoseRS.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if Code = 0 then
+    Sleep(500);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopRunningRoseRS();
+  Result := '';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    StopRunningRoseRS();
 end;

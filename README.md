@@ -27,8 +27,8 @@ ROSE Technics.
 3. Close the ROSELINK app, since a device talks to one app at a time, then open RoseRS.
 
 It needs Windows 10 or 11 with Bluetooth. Windows may show a SmartScreen warning because
-the installer is not signed. Changing between the two install types replaces the other
-copy and keeps your settings.
+the installer is not signed. Updating keeps the choice from step 2 and doesn't ask again.
+To change it, uninstall RoseRS first; your settings stay.
 
 ## Features
 
