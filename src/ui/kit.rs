@@ -168,6 +168,12 @@ pub fn pill_label(ui: &mut Ui, text: &str) {
 
 /// Title and explanation on the left, a control of width `cw` on the right.
 pub fn row<R>(ui: &mut Ui, title: &str, sub: &str, cw: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    row_sized(ui, title, sub, vec2(cw, 0.0), add)
+}
+
+/// A row for a control that is higher than usual: keeps its distance to the lines around it.
+pub fn row_sized<R>(ui: &mut Ui, title: &str, sub: &str, control: egui::Vec2, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let cw = control.x;
     let p = palette();
     let w = ui.available_width();
     let tw = (w - cw - 12.0).max(60.0);
@@ -177,7 +183,7 @@ pub fn row<R>(ui: &mut Ui, title: &str, sub: &str, cw: f32, add: impl FnOnce(&mu
     let t = layout(ui, title, font_medium(13.0), p.on_surface);
     let s = (!sub.is_empty()).then(|| layout(ui, sub, font_regular(11.5), p.on_surface_variant));
     let th = t.size().y + s.as_ref().map_or(0.0, |s| s.size().y + 2.0);
-    let (r, _) = ui.allocate_exact_size(vec2(w, (th + 12.0).max(44.0)), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(w, (th + 12.0).max(44.0).max(control.y + 16.0)), Sense::hover());
     let y = r.center().y - th / 2.0;
     let ty = t.size().y;
     ui.painter().galley(pos2(r.left(), y), t, p.on_surface);
@@ -610,7 +616,8 @@ pub fn badge(ui: &mut Ui, text: &str, col: Color32) {
 pub fn fact(ui: &mut Ui, label: &str, value: &str) {
     let p = palette();
     row(ui, label, "", 170.0, |ui| {
-        ui.label(mono_text(value, 12.0, p.on_surface));
+        let r = ui.max_rect();
+        ui.painter().text(r.right_center(), egui::Align2::RIGHT_CENTER, value, FontId::monospace(12.0), p.on_surface);
     });
 }
 

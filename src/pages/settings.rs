@@ -115,13 +115,20 @@ fn colors(ui: &mut Ui, cfg: &mut Config, d: &Device, acts: &Acts) {
     }
     let now = pictures::color_of(d.model, &d.key);
     separator(ui);
-    let size = vec2(64.0, 52.0);
-    row(ui, "Color", "Picture of the device in this app", (size.x + 8.0) * list.len() as f32, |ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        // The row is laid out from the right.
-        for id in list.iter().rev() {
-            let p = palette();
-            let (r, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    // Models with many colours get more lines, so the title keeps its room.
+    const SIZE: egui::Vec2 = vec2(64.0, 52.0);
+    const GAP: f32 = 8.0;
+    let step = SIZE + vec2(GAP, GAP);
+    let cols = ((ui.available_width() * 0.62 / step.x) as usize).clamp(1, list.len());
+    let lines = list.len().div_ceil(cols);
+    let all = vec2(step.x * cols as f32 - GAP, step.y * lines as f32 - GAP);
+    row_sized(ui, "Color", "Picture of the device in this app", all, |ui| {
+        let p = palette();
+        let start = ui.max_rect().right_center() - vec2(all.x, all.y / 2.0);
+        for (i, id) in list.iter().enumerate() {
+            let at = start + vec2(step.x * (i % cols) as f32, step.y * (i / cols) as f32);
+            let r = egui::Rect::from_min_size(at, SIZE);
+            let resp = ui.interact(r, ui.id().with(("color", i)), egui::Sense::click());
             hand_on_hover(&resp);
             let on = now.as_ref() == Some(id);
             let line = if on { p.primary } else { p.outline_variant };
