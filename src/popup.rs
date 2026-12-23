@@ -2,7 +2,7 @@
 //! or minimised.
 
 use std::collections::BTreeSet;
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -51,6 +51,7 @@ fn width(n: usize) -> f32 {
 }
 
 /// Draws the popup itself. True when its cross was clicked.
+/// `age` is how long the levels have been there, in seconds.
 pub fn body(ui: &mut Ui, p: Palette, model: &Model, key: &str, name: &str, cells: &[Battery], age: f32) -> bool {
     let w = width(cells.len());
     let mut close = false;
@@ -148,24 +149,22 @@ pub fn has_case(m: &Model) -> bool {
     m.kind == Kind::Tws && m.battery.contains(&Slot::C)
 }
 
-/// Reads the battery of a device that has just connected, then lets go of it.
-fn read(cfg: &mut Config, saved: &Saved) -> Option<Card> {
-    let model = by_id(&saved.model)?;
-    let key = saved.key();
-    let scan = ScanHandle::start(Arc::new(|| {}));
-    let mut state = State {
+/// What is known before the device has answered.
+fn before(cfg: &Config, model: &Model, key: &str) -> State {
+    State {
         has_case: has_case(model),
-        case: cfg.cases.get(&key).map(|p| Cell { percent: Some(*p), charging: false }),
-        case_old: cfg.cases.contains_key(&key),
+        case: cfg.cases.get(key).map(|p| Cell { percent: Some(*p), charging: false }),
+        case_old: cfg.cases.contains_key(key),
         ..State::default()
-    };
-    let end = Instant::now() + Duration::from_secs(25);
+    }
+}
+
+/// Reads the battery of a device that has just connected, then lets go of it.
+fn read(model: &'static Model, saved: &Saved, mut state: State) -> Option<State> {
+    let scan = ScanHandle::start(Arc::new(|| {}));
+    let end = Instant::now() + Duration::from_secs(12);
     // Right after connecting the device may not answer yet.
     'again: while Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(700));
-        if system::app_is_open() {
-            return None;
-        }
         let target = Target { model, bt_mac: saved.bt_mac, ble_mac: saved.ble_mac, paired: true };
         let link = Link::open(target, scan.clone(), Arc::new(|| {}));
         loop {
@@ -173,51 +172,56 @@ fn read(cfg: &mut Config, saved: &Saved) -> Option<Card> {
             if system::app_is_open() {
                 return None;
             }
-            match link.rx.recv_timeout(Duration::from_millis(250)) {
+            match link.rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(Msg::Event(ev)) => {
                     state.apply(&ev);
                     if matches!(ev, Event::Battery { .. } | Event::Mic(MicEvent::Battery(_))) {
-                        break 'again;
+                        keep_case_level(&saved.key(), &state);
+                        return Some(state);
                     }
                 }
-                Ok(Msg::Closed(_)) | Err(RecvTimeoutError::Disconnected) => continue 'again,
-                Err(RecvTimeoutError::Timeout) if Instant::now() > end => return None,
+                Ok(Msg::Closed(_)) | Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) if Instant::now() > end => break 'again,
                 _ => {}
             }
         }
+        std::thread::sleep(Duration::from_millis(250));
     }
-    if Instant::now() >= end {
-        return None;
-    }
-    if let (true, false, Some(p)) = (state.has_case, state.case_old, state.case.and_then(|c| c.percent)) {
-        // Keeps the last known case level current while the app is closed.
-        *cfg = Config::load();
-        if !system::app_is_open() {
-            cfg.cases.insert(key.clone(), p);
-            cfg.case_times.insert(key.clone(), crate::link::clock().text());
-            cfg.save();
-        }
-    }
-    let name = cfg.names.get(&key).unwrap_or(&saved.name);
-    Some(Card::new(model, &key, name, &state))
+    None
 }
 
-/// `RoseRS --popup ADDRESS`: reads the device and shows the popup.
+/// Keeps the last known case level current while the app is closed.
+fn keep_case_level(key: &str, s: &State) {
+    let Some(p) = s.case.and_then(|c| c.percent).filter(|_| s.has_case && !s.case_old) else { return };
+    let mut cfg = Config::load();
+    if !system::app_is_open() {
+        cfg.cases.insert(key.into(), p);
+        cfg.case_times.insert(key.into(), crate::link::clock().text());
+        cfg.save();
+    }
+}
+
+/// `RoseRS --popup ADDRESS`: shows the popup at once and fills in the battery when the
+/// device has answered.
 pub fn run(address: &str) -> eframe::Result<()> {
     let Some(_only) = system::lock("Popup") else { return Ok(()) };
-    let mut cfg = Config::load();
+    let cfg = Config::load();
     let Some(saved) = cfg.devices.iter().find(|d| d.key() == address).cloned() else { return Ok(()) };
-    match read(&mut cfg, &saved) {
-        Some(card) if !system::app_is_open() => window(cfg, card),
-        _ => Ok(()),
-    }
+    let Some(model) = by_id(&saved.model) else { return Ok(()) };
+    let state = before(&cfg, model, address);
+    let card = Card::new(model, address, cfg.names.get(address).unwrap_or(&saved.name), &state);
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(read(model, &saved, state));
+    });
+    window(cfg, card, Some(rx))
 }
 
 /// `RoseRS --card TEXT`: shows the popup with values that are known already.
 pub fn run_card(json: &str) -> eframe::Result<()> {
     let Some(_only) = system::lock("Popup") else { return Ok(()) };
     match serde_json::from_str(json) {
-        Ok(card) => window(Config::load(), card),
+        Ok(card) => window(Config::load(), card, None),
         Err(_) => Ok(()),
     }
 }
@@ -230,9 +234,13 @@ struct Window {
     /// Set at the first frame that is on the screen.
     since: Option<Instant>,
     placed: bool,
+    /// Brings the battery levels while the device is still being read.
+    news: Option<Receiver<Option<State>>>,
+    /// When the levels arrived.
+    filled: Option<Instant>,
 }
 
-fn window(cfg: Config, card: Card) -> eframe::Result<()> {
+fn window(cfg: Config, card: Card, news: Option<Receiver<Option<State>>>) -> eframe::Result<()> {
     let Some(model) = by_id(&card.model) else { return Ok(()) };
     let state = card.state(model);
     crate::pictures::set_chosen(&cfg.colors);
@@ -257,7 +265,7 @@ fn window(cfg: Config, card: Card) -> eframe::Result<()> {
         options,
         Box::new(move |cc| {
             install_fonts(&cc.egui_ctx);
-            Ok(Box::new(Window { cfg, model, card, state, since: None, placed: false }))
+            Ok(Box::new(Window { cfg, model, card, state, since: None, placed: false, news, filled: None }))
         }),
     )
 }
@@ -280,30 +288,54 @@ impl eframe::App for Window {
             ctx.request_repaint();
             return;
         }
-        let since = *self.since.get_or_insert_with(Instant::now);
-        let age = since.elapsed().as_secs_f32();
+        let second_ago = || Instant::now().checked_sub(Duration::from_secs(1));
+        let mut age = self.since.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
+        if let Some(rx) = &self.news {
+            let got = rx.try_recv();
+            if let Ok(Some(s)) = &got {
+                self.state = s.clone();
+                self.filled = Some(Instant::now());
+            }
+            if !matches!(got, Err(TryRecvError::Empty)) {
+                self.news = None;
+            }
+            // Waits for the levels, then stays long enough to read them.
+            if age > 1.0 {
+                self.since = second_ago();
+                age = 1.0;
+            }
+        }
         if age > STAY {
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
         let (rise, fade) = motion(age);
         let cells = cells(self.model, &self.state);
+        let fill = self.filled.map_or(age, |t| t.elapsed().as_secs_f32());
         let mut close = false;
         let r = egui::Area::new(egui::Id::new("popup"))
             .fixed_pos(Pos2::new(ROOM, ROOM + 26.0 * (1.0 - rise)))
             .show(ctx, |ui| {
                 ui.set_opacity(fade);
-                close = body(ui, p, self.model, &self.card.key, &self.card.name, &cells, age);
+                close = body(ui, p, self.model, &self.card.key, &self.card.name, &cells, fill);
             })
             .response;
         // Stays while the pointer is on it.
         if r.contains_pointer() && age > 1.0 && age < STAY - OUT {
-            self.since = Instant::now().checked_sub(Duration::from_secs(1));
+            self.since = second_ago();
         }
         if close {
+            self.news = None;
             self.since = Instant::now().checked_sub(Duration::from_secs_f32(STAY - OUT));
         }
-        ctx.request_repaint_after(next_frame(age));
+        let wait = if fill < 1.0 {
+            Duration::from_millis(12)
+        } else if self.news.is_some() {
+            Duration::from_millis(40)
+        } else {
+            next_frame(age)
+        };
+        ctx.request_repaint_after(wait);
     }
 }
 
@@ -319,8 +351,12 @@ pub fn watch() {
     let Some(_only) = system::lock("Watch") else { return };
     system::autostart(true);
     let mut before: Option<BTreeSet<String>> = None;
+    let (mut cfg, mut stamp) = (Config::load(), Config::stamp());
     loop {
-        let cfg = Config::load();
+        let new_stamp = Config::stamp();
+        if new_stamp != stamp {
+            (cfg, stamp) = (Config::load(), new_stamp);
+        }
         if !cfg.watches() {
             return system::autostart(false);
         }
@@ -335,7 +371,7 @@ pub fn watch() {
             }
         }
         before = Some(now);
-        std::thread::sleep(Duration::from_secs(2));
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 

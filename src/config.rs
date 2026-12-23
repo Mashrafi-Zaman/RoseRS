@@ -106,6 +106,11 @@ impl Config {
             .migrate()
     }
 
+    /// Changes whenever the settings were saved.
+    pub fn stamp() -> Option<std::time::SystemTime> {
+        path()?.metadata().ok()?.modified().ok()
+    }
+
     fn migrate(mut self) -> Config {
         if self.devices.is_empty() {
             self.devices.extend(self.last.take());
