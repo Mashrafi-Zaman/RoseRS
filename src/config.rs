@@ -42,10 +42,13 @@ pub struct EqPreset {
 #[serde(default)]
 pub struct Config {
     pub theme_mode: ThemeMode,
-    /// Message with the battery level when a device connects.
+    /// Popup with the battery level when a device connects while the app is open.
     pub popup: bool,
-    /// Also while the app is closed.
-    pub popup_closed: bool,
+    /// The same while the app is closed. None in settings from before 1.3.3.
+    popup_away: Option<bool>,
+    /// How versions before 1.3.3 kept that: it only counted while `popup` was on.
+    #[serde(skip_serializing)]
+    popup_closed: bool,
     /// Colour of the product picture, per Bluetooth address.
     pub colors: BTreeMap<String, String>,
     /// Devices that may use noise cancelling with one earphone.
@@ -71,6 +74,7 @@ impl Default for Config {
         Self {
             theme_mode: ThemeMode::System,
             popup: true,
+            popup_away: None,
             popup_closed: true,
             colors: BTreeMap::new(),
             single_anc: BTreeSet::new(),
@@ -92,11 +96,15 @@ fn path() -> Option<PathBuf> {
 impl Config {
     /// The popup is wanted while the app is closed.
     pub fn watches(&self) -> bool {
-        self.popup && self.popup_closed
+        self.popup_away.unwrap_or(self.popup && self.popup_closed)
+    }
+
+    pub fn set_watches(&mut self, on: bool) {
+        self.popup_away = Some(on);
     }
 
     pub fn load() -> Config {
-        let Some(p) = path() else { return Config::default() };
+        let Some(p) = path() else { return Config::default().migrate() };
         let read = |p: &PathBuf| {
             serde_json::from_slice::<Config>(&std::fs::read(p).ok()?).ok()
         };
@@ -115,6 +123,8 @@ impl Config {
         if self.devices.is_empty() {
             self.devices.extend(self.last.take());
         }
+        // Fixed here, so that switching one popup never changes the other.
+        self.popup_away = Some(self.watches());
         self
     }
 
@@ -161,6 +171,24 @@ mod tests {
         let c: Config = serde_json::from_str(r#"{"theme_mode":"Dark","auto_connect":true}"#).unwrap();
         assert_eq!(c.theme_mode, ThemeMode::Dark);
         assert!(c.popup && c.devices.is_empty());
+    }
+
+    #[test]
+    fn popups_are_independent() {
+        let load = |s: &str| serde_json::from_str::<Config>(s).unwrap().migrate();
+        // What older versions really did stays as it was.
+        for (popup, closed, away) in [(true, true, true), (true, false, false), (false, true, false), (false, false, false)] {
+            let c = load(&format!(r#"{{"popup":{popup},"popup_closed":{closed}}}"#));
+            assert_eq!((c.popup, c.watches()), (popup, away));
+        }
+        for (open, away) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut c = load("{}");
+            assert!(c.popup && c.watches());
+            c.set_watches(away);
+            c.popup = open;
+            let c = load(&serde_json::to_string(&c).unwrap());
+            assert_eq!((c.popup, c.watches()), (open, away));
+        }
     }
 
     #[test]

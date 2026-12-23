@@ -31,17 +31,16 @@ pub fn show(ui: &mut Ui, cfg: &mut Config, dev: Option<Device>, draft: &mut Draf
     });
     card(ui, |ui| {
         section(ui, Icon::Device(Kind::Tws), "Connection popup", "Shows the battery level when a device connects");
-        if let Some(v) = toggle(ui, "Show the popup", "At the bottom of the window", Some(cfg.popup)) {
+        let about = "At the bottom of the window, or of the screen while RoseRS is minimised";
+        if let Some(v) = toggle(ui, "While RoseRS is open", about, Some(cfg.popup)) {
             cfg.popup = v;
-            acts.push(Act::Watch);
+            acts.push(Act::SaveConfig);
         }
-        if cfg.popup {
-            separator(ui);
-            let about = "Only the popup opens, at the bottom of the screen. A small helper without a window starts with Windows for this.";
-            if let Some(v) = toggle(ui, "Also when RoseRS is closed", about, Some(cfg.popup_closed)) {
-                cfg.popup_closed = v;
-                acts.push(Act::Watch);
-            }
+        separator(ui);
+        let about = "Only the popup opens, at the bottom of the screen. A small helper without a window starts with Windows for this.";
+        if let Some(v) = toggle(ui, "While RoseRS is closed", about, Some(cfg.watches())) {
+            cfg.set_watches(v);
+            acts.push(Act::Watch);
         }
     });
     card(ui, |ui| match dev {

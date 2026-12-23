@@ -39,7 +39,8 @@ To change it, uninstall RoseRS first; your settings stay.
 - Keeps a list of the devices you added and connects by itself
 - Device check with the usual causes when a device can't be found
 - Connection popup with the battery levels, also while RoseRS is closed or minimised: only the
-  popup opens, at the bottom of the screen. No tray icon. Both can be turned off in Settings
+  popup opens, at the bottom of the screen. No tray icon. Separate switches
+  in Settings for the popup while RoseRS is open and while it is closed
 - Nickname, model, firmware version, codec and connection type
 
 **Battery**
@@ -100,7 +101,8 @@ Inno Setup 6 for the installer.
 ## Good to know
 
 - For the popup while the app is closed, a small helper without a window starts with Windows. It
-  only checks which Bluetooth devices are connected. Turn it off under Settings, Connection popup.
+  only checks which Bluetooth devices are connected. Turn off **While RoseRS is closed** under
+  Settings, Connection popup, to stop it.
 - Product pictures belong to ROSE and are not part of RoseRS or this repository. RoseRS copies them
   from the folder where ROSELINK keeps them. To find the right ones it reads the picture entries in
   ROSELINK's settings, nothing else, and sends nothing anywhere.
