@@ -20,24 +20,54 @@ ROSE Technics.
 
 ## Install
 
-Download `RoseRS-setup.exe` from the
-[latest release](https://github.com/Mashrafi-Zaman/RoseRS/releases/latest). It needs
-Windows 10 or 11 with Bluetooth, and no administrator rights. Close the ROSELINK app
-first: a device talks to one app at a time.
+1. Download `RoseRS-setup.exe` from the
+   [latest release](https://github.com/Mashrafi-Zaman/RoseRS/releases/latest).
+2. Run it and choose **Install for me only** (no administrator rights needed) or
+   **Install for all users** (asks for administrator permission).
+3. Close the ROSELINK app, since a device talks to one app at a time, then open RoseRS.
 
-## What it does
+It needs Windows 10 or 11 with Bluetooth. Windows may show a SmartScreen warning because
+the installer is not signed. Changing between the two install types replaces the other
+copy and keeps your settings.
 
-- Finds ROSE devices nearby, keeps a list of the ones you added, and connects by itself
-- Battery with the last known case level and case charging, firmware version, nickname and connection popup
-- Noise control with levels, wind reduction, adaptive and extreme modes
-- Equalizer presets with their measured sound curve (Ceramics MK2), ten-band
-  custom curves you can save, bass boost, gain, hearing protection, codec, spatial audio
-- Touch, tap and wheel actions, noise control cycle, prompt volume and language
+## Features
+
+**Devices**
+- Finds ROSE devices nearby and shows each one with its picture, ready to connect
+- Keeps a list of the devices you added and connects by itself
+- Device check with the usual causes when a device can't be found
+- Connection popup with the battery levels, which can be turned off
+- Nickname, model, firmware version, codec and connection type
+
+**Battery**
+- Level of the left and right earphone and the case, with charging marks for all three
+- The case doesn't report that it is charging, so RoseRS works it out from the rising level
+- Last known case level, and when it was updated, while no earphone is in the case
+- Low battery warning
+
+**Sound**
+- Equalizer presets with their measured sound curve (Ceramics MK2)
+- Ten-band custom equalizer: drag the points, save your own curves, reset
+- Noise cancelling with levels, wind reduction, transparency, adaptive and extreme modes
+- Noise cancelling with a single earphone, if you allow it
+- Codec choice, bass boost, gain, hearing protection and spatial audio
+
+**Controls**
+- Touch, tap and wheel actions for each side
+- Which noise control modes a press steps through
+- Prompt volume and language
 - Game mode, dual device, in-ear detection, find my device
-- Speaker groups, headset recording mode, and the full microphone panel
-- 54 models. Only the Ceramics MK2 has been tested on real hardware so far
 
-It does not update firmware. Use the official app for that.
+**Other devices**
+- Speaker groups, headset recording mode, and the full AURAMIC microphone panel
+
+**App**
+- Light, dark and system themes
+- Installer for one user or for all users
+
+What you see depends on what your model supports. RoseRS knows 54 models; only the
+Ceramics MK2 has been tested on real hardware so far. It does not update firmware: use
+the official app for that.
 
 ## Build
 
