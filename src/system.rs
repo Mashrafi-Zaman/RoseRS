@@ -7,7 +7,7 @@ mod imp {
     use std::ptr;
 
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND};
-    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::System::Registry::{
         RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD,
     };
@@ -16,7 +16,7 @@ mod imp {
         SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, FlashWindow, IsIconic, SetForegroundWindow, ShowWindow, SystemParametersInfoW,
+        FindWindowW, FlashWindow, GetCursorPos, IsIconic, SetForegroundWindow, ShowWindow, SystemParametersInfoW,
         SPI_GETWORKAREA, SW_RESTORE,
     };
 
@@ -140,6 +140,12 @@ mod imp {
         (ok != 0).then_some([(r.left + r.right) as f32 / 2.0, r.bottom as f32])
     }
 
+    /// Where the pointer is on the screen, in pixels.
+    pub fn pointer() -> Option<[f32; 2]> {
+        let mut p = POINT { x: 0, y: 0 };
+        (unsafe { GetCursorPos(&mut p) } != 0).then_some([p.x as f32, p.y as f32])
+    }
+
     /// Starts another process of this program.
     pub fn start_self(args: &[&str]) {
         let Ok(exe) = std::env::current_exe() else { return };
@@ -200,6 +206,9 @@ mod imp {
         false
     }
     pub fn work_area_bottom() -> Option<[f32; 2]> {
+        None
+    }
+    pub fn pointer() -> Option<[f32; 2]> {
         None
     }
     pub fn start_self(_: &[&str]) {}

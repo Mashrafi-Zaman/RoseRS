@@ -13,7 +13,7 @@ use crate::config::{Config, Saved};
 use crate::link::{mac_text, Found, Link, Msg, ScanHandle, Target, Via, Waker};
 use crate::model::{by_id, Kind, Model};
 use crate::pages::{self, connect::Pane};
-use crate::popup::{self, motion, OUT, STAY};
+use crate::popup::{self, Show};
 use crate::proto::{Ack, Cell, Cmd, Event, MicCmd, MicEvent};
 use crate::state::State;
 use crate::system::flash_window;
@@ -149,8 +149,8 @@ pub struct RoseApp {
     draft: Draft,
     eq_due: Option<(Instant, [i8; 10])>,
     dialog: Option<Dialog>,
-    /// The connection popup and when it appeared.
-    popup: Option<Instant>,
+    /// The connection popup while it is shown.
+    popup: Option<Show>,
     minimized: bool,
     toasts: ToastManager,
     logo: TextureHandle,
@@ -331,7 +331,7 @@ impl RoseApp {
                             if self.minimized {
                                 popup::Card::new(c.model, &c.key, &c.name, &c.state).show();
                             } else {
-                                self.popup = Some(Instant::now());
+                                self.popup = Some(Show::new(Instant::now()));
                             }
                         }
                         let case = c.state.case.and_then(|x| x.percent).filter(|_| !c.state.case_old);
@@ -548,13 +548,16 @@ impl RoseApp {
 
     /// Slides in when a device connects and leaves by itself.
     fn connected_popup(&mut self, ctx: &egui::Context, p: Palette) {
-        let (Some(at), Some(c)) = (self.popup, &self.conn) else { return };
-        let age = at.elapsed().as_secs_f32();
-        if age > STAY || self.dialog.is_some() {
+        let (Some(show), Some(c)) = (&mut self.popup, &self.conn) else { return };
+        let now = Instant::now();
+        if self.dialog.is_some() {
+            show.leave();
+        }
+        if !show.tick(now) {
             self.popup = None;
             return;
         }
-        let (rise, fade) = motion(age);
+        let (rise, fade) = show.motion();
         let cells = pages::device::cells(c.model, &c.state);
         let mut close = false;
         let r = egui::Area::new(egui::Id::new("connected"))
@@ -562,17 +565,14 @@ impl RoseApp {
             .anchor(Align2::CENTER_BOTTOM, vec2(0.0, 90.0 * (1.0 - rise) - 20.0))
             .show(ctx, |ui| {
                 ui.set_opacity(fade);
-                close = popup::body(ui, p, c.model, &c.key, &c.name, &cells, age);
+                close = popup::body(ui, p, c.model, &c.key, &c.name, &cells, show.age);
             })
             .response;
-        // Stays while the pointer is on it.
-        if r.contains_pointer() && age > 1.0 && age < STAY - OUT {
-            self.popup = Some(Instant::now() - Duration::from_secs_f32(1.0));
-        }
+        show.hover(now, ctx.input(|i| i.pointer.latest_pos()), r.contains_pointer());
         if close {
-            self.popup = Instant::now().checked_sub(Duration::from_secs_f32(STAY - OUT));
+            show.leave();
         }
-        ctx.request_repaint_after(popup::next_frame(age));
+        ctx.request_repaint_after(show.next_frame(now));
     }
 
     fn dialog(&mut self, ctx: &egui::Context, p: Palette) {

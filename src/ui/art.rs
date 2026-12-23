@@ -21,16 +21,18 @@ pub enum Art<'a> {
 /// Draws a device in `r` with a soft glow behind it.
 pub fn device(p: &Painter, art: Art, r: Rect, pal: Palette) {
     let c = r.center();
+    // See-through, so that its oval does not show while a popup fades.
+    let light = |t: f32| pal.primary.gamma_multiply(t);
     let mut glow = Mesh::default();
     let (rx, ry) = (r.width() * 0.5, r.height() * 0.5);
-    glow.colored_vertex(c, color_lerp(pal.surface_container, pal.primary, 0.26));
+    glow.colored_vertex(c, light(0.26));
     for i in 0..48u32 {
         let a = TAU * i as f32 / 48.0;
         // Two rings, so the light falls off softly.
         for (k, t) in [(0.55, 0.11), (1.0, 0.0)] {
             glow.colored_vertex(
                 pos2(c.x + a.cos() * rx * k, c.y + a.sin() * ry * k),
-                color_lerp(pal.surface_container, pal.primary, t),
+                light(t),
             );
         }
         let (n, m) = (1 + i * 2, 1 + (i + 1) % 48 * 2);
